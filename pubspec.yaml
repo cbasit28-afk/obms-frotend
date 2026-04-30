@@ -1,0 +1,63 @@
+name: obms_app
+description: "Office Building Management System - A Flutter application for managing tasks, floors, and office operations"
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.8
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.1
+  shared_preferences: ^2.2.3
+
+  # UI & Icons
+  cupertino_icons: ^1.0.8
+  
+  # State Management
+  provider: ^6.1.2
+  
+  # Navigation
+  go_router: ^14.2.0
+  
+  # Image Picker
+  image_picker: ^1.1.0
+  
+  # Date & Time
+  intl: ^0.19.0
+  
+  # File Picker
+  file_picker: ^8.0.0
+  
+  # Loading Indicators
+  flutter_spinkit: ^5.2.1
+  
+  # Toast Messages
+  fluttertoast: ^8.2.5
+  
+  # Connectivity
+  connectivity_plus: ^6.0.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  
+  # Assets
+  assets:
+    - assets/images/BiitLogo.jpg
+    # - assets/icons/
+  
+  # Fonts
+  # fonts:
+  #   - family: CustomFont
+  #     fonts:
+  #       - asset: assets/fonts/CustomFont-Regular.ttf
+  #       - asset: assets/fonts/CustomFont-Bold.ttf
+  #         weight: 700
