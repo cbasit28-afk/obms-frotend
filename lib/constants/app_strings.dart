@@ -3,11 +3,17 @@ class AppStrings {
   static const String university = 'Barani Institute of Information Technology';
   // 👇 👇 👇 YEH LINE CHANGE KARO 👇 👇 👇
   //static const String baseUrl = 'http://192.168.1.4:5000';
-  static const String baseUrl = 'http://10.197.139.37:5000';
-
+  //static const String baseUrl = 'http://192.168.100.233:5000';
+   
+ //   static const String baseUrl = 'http://192.168.100.29:5000';
+  //static const String baseUrl = 'http://192.168.100.16:5000';
+static const String baseUrl = 'http://localhost:5000';
 
   // 👆 👆 👆 YEH LINE CHANGE KARO 👆 👆 👆
   
+  //adb reverse tcp:5000 tcp:5000
+
+
   // Pehle tha: 'https://localhost:7094'
   // Ab kiya:   'http://192.168.1.4:5000'  👈 Tumhara PC IP
 

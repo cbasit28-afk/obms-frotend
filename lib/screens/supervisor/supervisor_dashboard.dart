@@ -8,6 +8,11 @@ import 'view_floors_screen.dart';
 import 'view_officeboys_screen.dart';
 import 'view_faculty_screen.dart';
 import 'view_feedback_screen.dart';
+import 'supervisor_pending_leaves_screen.dart';
+import '../../services/leave_service.dart';
+import '../profile/profile_screen.dart';
+import '../../constants/app_strings.dart';
+
 
 class SupervisorDashboard extends StatefulWidget {
   final UserModel user;
@@ -21,11 +26,16 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
   Map<String, dynamic>? _dashboardData;
   bool _isLoading = true;
   String? _error;
+  int _pendingLeaveCount = 0;
+   late UserModel _currentUser;
+
 
   @override
   void initState() {
     super.initState();
+       _currentUser = widget.user;
     _loadDashboard();
+     _loadPendingLeaveCount();
   }
 
   Future<void> _loadDashboard() async {
@@ -45,6 +55,23 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
         _isLoading = false;
       });
     }
+  }
+  Future<void> _loadPendingLeaveCount() async {
+    try {
+      final leaves = await LeaveService.getPendingLeaves();
+      if (mounted) {
+        setState(() => _pendingLeaveCount = leaves.length);
+      }
+    } catch (e) {
+      // silently fail
+    }
+  }
+
+  String _initials(String name) {
+    final parts = name.trim().split(' ').where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts[0][0].toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
   }
 
   Future<void> _logout() async {
@@ -170,8 +197,61 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          // Logout button
+          const SizedBox(width: 10),
+
+          // ✅ Avatar (tap karo → Profile screen)
+          GestureDetector(
+            onTap: () async {
+              // Profile screen kholo aur wapas aane par image receive karo
+              final String? newImagePath = await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProfileScreen(
+                    userId: _currentUser.id,
+                    userName: _currentUser.name,
+                  ),
+                ),
+              );
+              
+              // Agar photo change hui hai, toh dashboard update karo
+              if (newImagePath != null && mounted) {
+                setState(() {
+                  _currentUser = _currentUser.copyWith(imagePath: newImagePath);
+                });
+              }
+            },
+            child: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: AppColors.white.withOpacity(0.2),
+                shape: BoxShape.circle,
+              ),
+              clipBehavior: Clip.antiAlias, // Photo ko gol rakhne ke liye
+              child: (_currentUser.imagePath != null && _currentUser.imagePath!.isNotEmpty)
+                  ? Image.network(
+                      '${AppStrings.baseUrl}${_currentUser.imagePath}',
+                      width: 42,
+                      height: 42,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Center(
+                        child: Text(
+                          _initials(_currentUser.name),
+                          style: const TextStyle(color: AppColors.white, fontSize: 14, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    )
+                  : Center(
+                      child: Text(
+                        _initials(_currentUser.name),
+                        style: const TextStyle(color: AppColors.white, fontSize: 14, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(width: 10),
+
+          // ✅ Logout button (yeh wapas add kiya)
           GestureDetector(
             onTap: _logout,
             child: Container(
@@ -192,6 +272,7 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
       ),
     );
   }
+
 
   Widget _buildStatCards() {
     final data = _dashboardData!;
@@ -352,6 +433,22 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
               MaterialPageRoute(builder: (_) => const ViewFeedbackScreen()),
             ),
           ),
+                    _actionTile(
+            icon: Icons.calendar_today_outlined,
+            label: 'Leave Requests',
+            badge: _pendingLeaveCount > 0
+                ? '$_pendingLeaveCount Pending'
+                : null,
+            onTap: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const SupervisorPendingLeavesScreen(),
+                ),
+              );
+              _loadPendingLeaveCount(); // wapas aake refresh
+            },
+          ),
         ],
       ),
     );
@@ -475,3 +572,25 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
     );
   }
 }
+
+
+
+
+
+
+/*
+          _actionTile(
+            icon: Icons.event_busy_outlined,
+            label: 'Pending Leaves',
+            badge: _pendingLeaveCount > 0 ? '$_pendingLeaveCount Pending' : null,
+            onTap: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const SupervisorPendingLeavesScreen(),
+                ),
+              );
+              _loadPendingLeaveCount(); // wapas aake refresh
+            },
+          ),
+*/

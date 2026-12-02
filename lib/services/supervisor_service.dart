@@ -48,7 +48,7 @@ class SupervisorService {
 
 // GET /api/tasks/poor-feedback
 static Future<List<dynamic>> getPoorFeedback() async {
-  final response = await ApiService.get('/api/tasks/poor-feedback');
+  final response = await ApiService.get('/api/Tasks/poor-feedback');
   return response as List<dynamic>;
 }
 

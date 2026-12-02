@@ -4,6 +4,7 @@ import '../../constants/app_colors.dart';
 import '../../models/user_model.dart';
 import '../../services/officeboy_service.dart';
 import 'ob_dashboard.dart';
+import '../../services/task_seen_store.dart';
 
 class ObTasksScreen extends StatefulWidget {
   final UserModel user;
@@ -22,7 +23,12 @@ class _ObTasksScreenState extends State<ObTasksScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  final List<String> _filters = ['All', 'Pending', 'Completed'];
+final List<String> _filters = [
+  'All',
+  'Pending',
+  'In Progress',
+  'Completed',
+];
 
   @override
   void initState() {
@@ -123,6 +129,38 @@ class _ObTasksScreenState extends State<ObTasksScreen> {
     if (parts.length == 1) return parts[0][0].toUpperCase();
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
+
+  // ===== START: Start Task From Tasks Screen =====
+Future<void> _startTask(int taskId, String description) async {
+  try {
+    await OfficeBoyService.startTask(taskId);
+
+    await TaskSeenStore.remember(taskId, description);
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Task started!'),
+        backgroundColor: AppColors.success,
+      ),
+    );
+
+    await _loadTasks();
+  } catch (e) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          e.toString().replaceAll('Exception: ', ''),
+        ),
+        backgroundColor: AppColors.error,
+      ),
+    );
+  }
+}
+// ===== END: Start Task From Tasks Screen =====
 
   Future<void> _completeTask(int taskId) async {
     final confirm = await showDialog<bool>(
@@ -465,23 +503,68 @@ class _ObTasksScreenState extends State<ObTasksScreen> {
   }
 
   // ── Task Card ───────────────────────────────────────
+  // ============================================================
+  // START: Build Task Card
+  //
+  // Is method ka kaam:
+  // 1. Har task ki description aur details show karna.
+  // 2. Task ka current status show karna.
+  // 3. Pending task par Start Task button show karna.
+  // 4. In Progress task par Mark as Complete button show karna.
+  // 5. Completed task par completion message show karna.
+  // ============================================================
+
   Widget _buildTaskCard(dynamic task) {
+
+    // Task ki description database se lena.
+    // Agar description available na ho to N/A show hoga.
     final description =
         task['description'] as String? ?? 'N/A';
+
+    // Faculty ka naam jis ne task assign kiya.
     final assignedBy =
         task['assignedBy'] as String? ?? 'N/A';
-    final location = task['location'] as String? ?? 'N/A';
-    final status = task['status'] as String? ?? 'Pending';
+
+    // Task ki location.
+    final location =
+        task['location'] as String? ?? 'N/A';
+
+    // Database se task ka current status lena.
+    final status =
+        task['status'] as String? ?? 'Pending';
+
+    // Task ki unique ID lena.
+    // Isi ID se Start aur Complete API call hongi.
     final taskId = task['taskId'] as int;
-    final taskTime = task['taskTime'] as String? ?? '';
+
+    // Task assign hone ka time lena.
+    final taskTime =
+        task['taskTime'] as String? ?? '';
+
+    // Check karna ke task Pending hai ya nahi.
     final isPending =
         status.toLowerCase() == 'pending';
 
+    // Check karna ke task In Progress hai ya nahi.
+    final isInProgress =
+        status.toLowerCase() == 'in progress';
+
+    // Check karna ke task Completed hai ya nahi.
+    final isCompleted =
+        status.toLowerCase() == 'completed';
+
+    // Task card return karna.
     return Container(
+
+      // Card ke bahar spacing.
       margin: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+
+      // Card ka design.
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
+
+        // Card ke neeche halka shadow.
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.05),
@@ -490,31 +573,55 @@ class _ObTasksScreenState extends State<ObTasksScreen> {
           ),
         ],
       ),
+
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Color top bar
+
+          // ==================================================
+          // TOP COLOR BAR
+          // Pending = Orange
+          // In Progress = Blue
+          // Completed = Green
+          // ==================================================
+
           Container(
             height: 3,
+
             decoration: BoxDecoration(
+
+              // Status ke mutabiq top bar ka color.
               color: isPending
                   ? AppColors.statusPending
-                  : AppColors.statusCompleted,
+                  : isInProgress
+                      ? const Color(0xFF1565C0)
+                      : AppColors.statusCompleted,
+
+              // Top corners round rakhna.
               borderRadius: const BorderRadius.only(
                 topLeft: Radius.circular(16),
                 topRight: Radius.circular(16),
               ),
             ),
           ),
+
+          // Card ka main content.
           Padding(
             padding: const EdgeInsets.all(14),
+
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Title + badge
+
+                // ==========================================
+                // TASK DESCRIPTION + STATUS BADGE
+                // ==========================================
+
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+
+                    // Task ki description.
                     Expanded(
                       child: Text(
                         description,
@@ -527,37 +634,65 @@ class _ObTasksScreenState extends State<ObTasksScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+
                     const SizedBox(width: 8),
+
+                    // Status badge show karna.
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+
                       decoration: BoxDecoration(
+
+                        // Status ke mutabiq background color.
                         color: isPending
                             ? const Color(0xFFFFF3E0)
-                            : const Color(0xFFE8F5E9),
+                            : isInProgress
+                                ? const Color(0xFFE3F2FD)
+                                : const Color(0xFFE8F5E9),
+
                         borderRadius: BorderRadius.circular(20),
                       ),
+
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+
+                          // Status ke mutabiq icon.
                           Icon(
                             isPending
                                 ? Icons.hourglass_empty_rounded
-                                : Icons.check_circle_rounded,
+                                : isInProgress
+                                    ? Icons.play_circle_outline_rounded
+                                    : Icons.check_circle_rounded,
+
                             size: 11,
+
+                            // Icon ka color.
                             color: isPending
                                 ? AppColors.statusPending
-                                : AppColors.statusCompleted,
+                                : isInProgress
+                                    ? const Color(0xFF1565C0)
+                                    : AppColors.statusCompleted,
                           ),
+
                           const SizedBox(width: 4),
+
+                          // Status ka text.
                           Text(
                             status,
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
+
+                              // Text ka color.
                               color: isPending
                                   ? AppColors.statusPending
-                                  : AppColors.statusCompleted,
+                                  : isInProgress
+                                      ? const Color(0xFF1565C0)
+                                      : AppColors.statusCompleted,
                             ),
                           ),
                         ],
@@ -565,96 +700,193 @@ class _ObTasksScreenState extends State<ObTasksScreen> {
                     ),
                   ],
                 ),
+
                 const SizedBox(height: 10),
 
-                // Assigned by
+                // ==========================================
+                // ASSIGNED BY
+                // ==========================================
+
                 Row(
                   children: [
-                    const Icon(Icons.school_outlined,
-                        size: 13, color: AppColors.textGrey),
+                    const Icon(
+                      Icons.school_outlined,
+                      size: 13,
+                      color: AppColors.textGrey,
+                    ),
+
                     const SizedBox(width: 5),
+
+                    // Faculty ka naam show karna.
                     Text(
                       'By $assignedBy',
                       style: const TextStyle(
-                          fontSize: 12, color: AppColors.textGrey),
+                        fontSize: 12,
+                        color: AppColors.textGrey,
+                      ),
                     ),
                   ],
                 ),
+
                 const SizedBox(height: 4),
 
-                // Location
+                // ==========================================
+                // TASK LOCATION
+                // ==========================================
+
                 Row(
                   children: [
-                    const Icon(Icons.location_on_outlined,
-                        size: 13, color: AppColors.textGrey),
+                    const Icon(
+                      Icons.location_on_outlined,
+                      size: 13,
+                      color: AppColors.textGrey,
+                    ),
+
                     const SizedBox(width: 5),
+
+                    // Location ka naam show karna.
                     Text(
                       location,
                       style: const TextStyle(
-                          fontSize: 12, color: AppColors.textGrey),
+                        fontSize: 12,
+                        color: AppColors.textGrey,
+                      ),
                     ),
                   ],
                 ),
+
                 const SizedBox(height: 4),
 
-                // Time
+                // ==========================================
+                // TASK TIME
+                // ==========================================
+
                 Row(
                   children: [
-                    const Icon(Icons.access_time_rounded,
-                        size: 13, color: AppColors.textGrey),
+                    const Icon(
+                      Icons.access_time_rounded,
+                      size: 13,
+                      color: AppColors.textGrey,
+                    ),
+
                     const SizedBox(width: 5),
+
+                    // Time ko readable format mein show karna.
                     Text(
                       _formatTime(taskTime),
                       style: const TextStyle(
-                          fontSize: 12, color: AppColors.textGrey),
+                        fontSize: 12,
+                        color: AppColors.textGrey,
+                      ),
                     ),
                   ],
                 ),
 
-                // Complete button — only pending
-                if (isPending) ...[
+                // ==========================================
+                // START TASK / COMPLETE TASK BUTTONS
+                // ==========================================
+
+                // Button sirf Pending aur In Progress
+                // tasks ke liye show hoga.
+                if (isPending || isInProgress) ...[
+
                   const SizedBox(height: 12),
+
                   const Divider(
-                      height: 1, color: AppColors.border),
+                    height: 1,
+                    color: AppColors.border,
+                  ),
+
                   const SizedBox(height: 12),
+
                   SizedBox(
                     width: double.infinity,
                     height: 44,
+
                     child: ElevatedButton.icon(
-                      onPressed: () => _completeTask(taskId),
-                      icon: const Icon(Icons.check_rounded,
-                          size: 16, color: Colors.white),
-                      label: const Text(
-                        'Mark as Complete',
-                        style: TextStyle(
+
+                      // Button press hone par action.
+                      onPressed: () {
+
+                        // Agar task In Progress hai,
+                        // to Complete API call hogi.
+                        if (isInProgress) {
+                          _completeTask(taskId);
+                        }
+
+                        // Agar task Pending hai,
+                        // to Start API call hogi.
+                        else {
+                          _startTask(taskId, description);
+                        }
+                      },
+
+                      // Status ke mutabiq button icon.
+                      icon: Icon(
+                        isInProgress
+                            ? Icons.check_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 16,
+                        color: Colors.white,
+                      ),
+
+                      // Status ke mutabiq button text.
+                      label: Text(
+                        isInProgress
+                            ? 'Mark as Complete'
+                            : 'Start Task',
+
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: Colors.white,
                         ),
                       ),
+
+                      // Button ka design.
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
+
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
+
                         elevation: 0,
                       ),
                     ),
                   ),
                 ],
 
-                // Completed message
-                if (!isPending) ...[
+                // ==========================================
+                // COMPLETED TASK MESSAGE
+                // ==========================================
+
+                // Ye message sirf Completed task par show hoga.
+                // In Progress task par nahi.
+                if (isCompleted) ...[
+
                   const SizedBox(height: 10),
+
                   const Divider(
-                      height: 1, color: AppColors.border),
+                    height: 1,
+                    color: AppColors.border,
+                  ),
+
                   const SizedBox(height: 10),
+
                   Row(
                     children: [
-                      const Icon(Icons.check_circle_rounded,
-                          size: 14,
-                          color: AppColors.statusCompleted),
+
+                      // Green completed icon.
+                      const Icon(
+                        Icons.check_circle_rounded,
+                        size: 14,
+                        color: AppColors.statusCompleted,
+                      ),
+
                       const SizedBox(width: 6),
+
+                      // Completion message.
                       const Text(
                         'Task completed successfully',
                         style: TextStyle(
@@ -674,6 +906,11 @@ class _ObTasksScreenState extends State<ObTasksScreen> {
     );
   }
 
+  // ============================================================
+  // END: Build Task Card
+  // ============================================================
+
+
   // ── Empty State ─────────────────────────────────────
   Widget _buildEmpty() {
     String message;
@@ -688,7 +925,14 @@ class _ObTasksScreenState extends State<ObTasksScreen> {
       icon = Icons.assignment_outlined;
       message = 'No Completed Tasks Yet';
       subtitle = 'Complete your pending tasks first.';
-    } else {
+    }
+    else if (_selectedFilter == 'In Progress') {
+  icon = Icons.play_circle_outline_rounded;
+  message = 'No Tasks In Progress';
+  subtitle = 'Start a pending task to see it here.';
+}
+
+     else {
       icon = Icons.assignment_outlined;
       message = 'No Tasks Assigned Yet';
       subtitle = 'Your tasks will appear here.';

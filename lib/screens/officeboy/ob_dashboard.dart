@@ -3,8 +3,15 @@ import '../../constants/app_colors.dart';
 import '../../models/user_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/officeboy_service.dart';
+import '../../services/geofence_tracking_service.dart';
 import '../auth/login_screen.dart';
-import 'ob_tasks_screen.dart';
+import 'package:obms_app/widgets/need_time_off_banner.dart';
+import '../profile/profile_screen.dart';
+import '../../constants/app_strings.dart';
+import 'task_View_map_screen.dart';
+import '../../services/task_seen_store.dart';
+import 'dart:async';
+
 
 class ObDashboard extends StatefulWidget {
   final UserModel user;
@@ -15,59 +22,94 @@ class ObDashboard extends StatefulWidget {
 }
 
 class _ObDashboardState extends State<ObDashboard> {
-  List<dynamic> _tasks = [];
+  List<dynamic> _myTasks = [];
+  List<dynamic> _geofenceTasks = [];
   bool _isLoading = true;
   String? _error;
+  late UserModel _currentUser; // photo update ke liyea
 
-  @override
-  void initState() {
-    super.initState();
-    _loadTasks();
-  }
+  // 0 = My Tasks, 1 = Scheduled, 2 = GeoFence
+  int _selectedTab = 0;
+  // ===== START: Task Update Tracking =====
+Set<int> _updatedIds = {};
+Timer? _pollTimer;
+// ===== END: Task Update Tracking =====
 
-  Future<void> _loadTasks() async {
-    try {
+
+ @override
+void initState() {
+  super.initState();
+
+  _currentUser = widget.user;
+  _loadAll();
+
+  // ===== START: 10 Second Polling =====
+  _pollTimer = Timer.periodic(
+    const Duration(seconds: 10),
+    (_) => _loadAll(silent: true),
+  );
+  // ===== END: 10 Second Polling =====
+}
+
+ // ===== START: Load Tasks With Update Tracking =====
+Future<void> _loadAll({bool silent = false}) async {
+  try {
+    if (!silent && mounted) {
       setState(() {
         _isLoading = true;
         _error = null;
       });
-      final data = await OfficeBoyService.getMyTasks(widget.user.id);
-      setState(() {
-        _tasks = data;
-        _isLoading = false;
-      });
-    } catch (e) {
-      setState(() {
-        _error = e.toString().replaceAll('Exception: ', '');
-        _isLoading = false;
-      });
     }
-  }
 
+    final results = await Future.wait([
+      OfficeBoyService.getMyTasks(widget.user.id),
+      GeofenceTrackingService.getOBGeofenceTasks(widget.user.id),
+    ]);
+
+    final updated = await TaskSeenStore.findUpdated(results[0]);
+
+    if (!mounted) return;
+
+    setState(() {
+      _myTasks = results[0];
+      _geofenceTasks = results[1];
+      _updatedIds = updated;
+      _isLoading = false;
+      _error = null;
+    });
+  } catch (e) {
+    if (!mounted) return;
+
+  if (!silent) {
+  setState(() {
+    _error = e.toString().replaceAll('Exception: ', '');
+    _isLoading = false;
+  });
+}
+  }
+}
+// ===== END: Load Tasks With Update Tracking =====
+
+  
   Future<void> _logout() async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Logout',
-            style: TextStyle(fontWeight: FontWeight.w700)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Logout', style: TextStyle(fontWeight: FontWeight.w700)),
         content: const Text('Are you sure you want to logout?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel',
-                style: TextStyle(color: AppColors.textGrey)),
+            child: const Text('Cancel', style: TextStyle(color: AppColors.textGrey)),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            child: const Text('Logout',
-                style: TextStyle(color: AppColors.white)),
+            child: const Text('Logout', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -89,42 +131,158 @@ class _ObDashboardState extends State<ObDashboard> {
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
 
-  String _formatTime(String iso) {
+// ===== START: Safe Task Counts =====
+int get _pendingCount => _myTasks
+    .where((t) =>
+        (t['status'] as String? ?? '').toLowerCase() == 'pending')
+    .length;
+
+int get _completedCount => _myTasks
+    .where((t) =>
+        (t['status'] as String? ?? '').toLowerCase() == 'completed')
+    .length;
+
+
+  // Scheduled = filhal same as Pending (backend mein scheduled tasks
+  // alag se mark nahi ho rahe, is liye Pending hi dikha rahe hain)
+  int get _scheduledCount => _pendingCount;
+
+  int get _geofenceCount => _geofenceTasks.length;
+
+
+
+// ===== START: Start Normal Task =====
+Future<void> _startNormalTask(int taskId, String description) async {
+  try {
+    await OfficeBoyService.startTask(taskId);
+
+    await TaskSeenStore.remember(taskId, description);
+
+    if (!mounted) return;
+
+    _showSnack('Task started!', isError: false);
+    _loadAll(silent: true);
+  } catch (e) {
+    _showSnack(
+      e.toString().replaceAll('Exception: ', ''),
+      isError: true,
+    );
+  }
+}
+// ===== END: Start Normal Task =====
+
+  Future<void> _completeNormalTask(int taskId) async {
+    final confirm = await _confirmDialog('Mark this task as completed?');
+    if (confirm != true) return;
     try {
-      final dt = DateTime.parse(iso);
-      final now = DateTime.now();
-      final diff = now.difference(dt);
-      if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-      if (diff.inHours < 24) return '${diff.inHours}h ago';
-      if (diff.inDays == 1) return 'Yesterday';
-      return '${dt.day}/${dt.month}/${dt.year}';
-    } catch (_) {
-      return iso;
+      await OfficeBoyService.completeTask(taskId);
+      _showSnack('Task marked as completed!', isError: false);
+      _loadAll();
+    } catch (e) {
+      _showSnack(e.toString().replaceAll('Exception: ', ''), isError: true);
     }
   }
 
-  // Pending tasks count
-  int get _pendingCount => _tasks
-      .where((t) => (t['status'] as String).toLowerCase() == 'pending')
-      .length;
-
-  // Completed tasks count
-  int get _completedCount => _tasks
-      .where((t) => (t['status'] as String).toLowerCase() == 'completed')
-      .length;
-
-  // Sirf pending tasks, latest upar, first 3
-  List<dynamic> get _recentTasks {
-    final pending = _tasks
-        .where((t) => (t['status'] as String).toLowerCase() == 'pending')
-        .toList();
-    pending.sort((a, b) {
-      final aTime = DateTime.tryParse(a['taskTime'] ?? '') ?? DateTime(0);
-      final bTime = DateTime.tryParse(b['taskTime'] ?? '') ?? DateTime(0);
-      return bTime.compareTo(aTime);
-    });
-    return pending.take(3).toList();
+  Future<void> _completeGeofenceTask(int id) async {
+    final confirm = await _confirmDialog('Mark this geofence task as completed?');
+    if (confirm != true) return;
+    try {
+      await GeofenceTrackingService.completeGeofenceTask(id);
+      _showSnack('Geofence task completed!', isError: false);
+      _loadAll();
+    } catch (e) {
+      _showSnack(e.toString().replaceAll('Exception: ', ''), isError: true);
+    }
   }
+
+  Future<bool?> _confirmDialog(String message) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Confirm', style: TextStyle(fontWeight: FontWeight.w700)),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: AppColors.textGrey)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Yes', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSnack(String msg, {required bool isError}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg, style: const TextStyle(color: Colors.white)),
+        backgroundColor: isError ? AppColors.error : AppColors.success,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.all(16),
+      ),
+    );
+  }
+
+    void _showTaskMap(dynamic task) {
+    final lat = (task['latitude'] as num?)?.toDouble();
+    final lng = (task['longitude'] as num?)?.toDouble();
+    if (lat == null || lng == null) {
+      _showSnack('No map coordinates saved for this location', isError: true);
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TaskMapScreen(
+          title: task['description'] as String? ?? '',
+          locationName: task['location'] as String? ?? 'Task Location',
+          latitude: lat,
+          longitude: lng,
+        ),
+      ),
+    );
+  }
+
+  // ===== START: Show Full Task Image =====
+void _showFullImage(String url) {
+  showDialog(
+    context: context,
+    builder: (context) => Dialog(
+      backgroundColor: Colors.black,
+      insetPadding: const EdgeInsets.all(12),
+      child: InteractiveViewer(
+        child: Image.network(
+          url,
+          errorBuilder: (context, error, stackTrace) {
+            return const Icon(
+              Icons.broken_image,
+              color: Colors.white,
+              size: 50,
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
+// ===== END: Show Full Task Image =====
+
+// ===== START: Stop Task Polling =====
+@override
+void dispose() {
+  _pollTimer?.cancel();
+  super.dispose();
+}
+// ===== END: Stop Task Polling =====
 
   @override
   Widget build(BuildContext context) {
@@ -132,32 +290,36 @@ class _ObDashboardState extends State<ObDashboard> {
       backgroundColor: const Color(0xFFF0F7F4),
       body: RefreshIndicator(
         color: AppColors.primary,
-        onRefresh: _loadTasks,
+        onRefresh: _loadAll,
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(child: _buildHeader()),
             if (_isLoading)
               const SliverFillRemaining(
-                child: Center(
-                  child:
-                      CircularProgressIndicator(color: AppColors.primary),
-                ),
+                child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
               )
             else if (_error != null)
               SliverFillRemaining(child: _buildError())
             else ...[
-              SliverToBoxAdapter(child: _buildStatsRow()),
-              SliverToBoxAdapter(child: _buildTasksSection()),
+              SliverToBoxAdapter(child: _buildStatCards()),
+              // ✅ YEH NAYI LINE ADD KARO
+  SliverToBoxAdapter(
+    child: NeedTimeOffBanner(
+      officeBoyId: widget.user.id,
+      officeBoyName: widget.user.name,
+    ),
+  ),
+              SliverToBoxAdapter(child: _buildTabs()),
+              SliverToBoxAdapter(child: _buildTabContent()),
               const SliverToBoxAdapter(child: SizedBox(height: 30)),
             ],
           ],
         ),
       ),
-      bottomNavigationBar: _buildBottomNav(),
     );
   }
 
-  // ── Header ────────────────────────────────────────────
+  // ── Header ──
   Widget _buildHeader() {
     return Container(
       decoration: const BoxDecoration(
@@ -168,144 +330,150 @@ class _ObDashboardState extends State<ObDashboard> {
         ),
       ),
       padding: const EdgeInsets.fromLTRB(20, 56, 20, 28),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
+      child: Row(children: [
+            
+             // ✅ Avatar (tap → Profile screen)
+                GestureDetector(
+          onTap: () async {
+            final String? newImagePath = await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => ProfileScreen(
+                  userId: _currentUser.id,
+                  userName: _currentUser.name,
+                ),
+              ),
+            );
+            if (newImagePath != null && mounted) {
+              setState(() => _currentUser =
+                  _currentUser.copyWith(imagePath: newImagePath));
+            }
+          },
+          child: Container(
+            width: 46, height: 46,
+            clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: Colors.white.withOpacity(0.25),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Center(
-              child: Text(
-                _initials(widget.user.name),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Welcome back',
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(0.8),
-                    fontSize: 12,
+            child: (_currentUser.imagePath != null &&
+                    _currentUser.imagePath!.isNotEmpty)
+                ? Image.network(
+                    '${AppStrings.baseUrl}${_currentUser.imagePath}',
+                    width: 46, height: 46, fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Center(
+                      child: Text(_initials(_currentUser.name),
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
+                    ),
+                  )
+                : Center(
+                    child: Text(_initials(_currentUser.name),
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  widget.user.name,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Welcome back',
+                  style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 12)),
+              const SizedBox(height: 2),
+              Text(widget.user.name,
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
+                      color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
+            ],
+          ),
+        ),
+        GestureDetector(
+          onTap: _loadAll,
+          child: Container(
+            width: 42, height: 42,
+            margin: const EdgeInsets.only(right: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.2), shape: BoxShape.circle,
+            ),
+            child: Stack(children: [
+              const Center(
+                child: Icon(Icons.notifications_outlined, color: Colors.white, size: 22),
+              ),
+              if (_geofenceCount > 0)
+                Positioned(
+                  right: 8, top: 8,
+                  child: Container(
+                    width: 10, height: 10,
+                    decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle),
                   ),
                 ),
-              ],
-            ),
+            ]),
           ),
-          GestureDetector(
-            onTap: _loadTasks,
-            child: Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.2),
-                shape: BoxShape.circle,
-              ),
-              child: Stack(
-                children: [
-                  const Center(
-                    child: Icon(
-                      Icons.notifications_outlined,
-                      color: Colors.white,
-                      size: 22,
-                    ),
-                  ),
-                  if (_pendingCount > 0)
-                    Positioned(
-                      right: 8,
-                      top: 8,
-                      child: Container(
-                        width: 10,
-                        height: 10,
-                        decoration: const BoxDecoration(
-                          color: Colors.orange,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+        ),
+        GestureDetector(
+          onTap: _logout,
+          child: Container(
+            width: 42, height: 42,
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.2), shape: BoxShape.circle,
             ),
+            child: const Icon(Icons.logout_rounded, color: Colors.white, size: 20),
           ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            onTap: _logout,
-            child: Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.2),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.logout_rounded,
-                color: Colors.white,
-                size: 20,
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ]),
     );
   }
 
-  // ── Stats Row ─────────────────────────────────────────
-  Widget _buildStatsRow() {
+  // ── Stat Cards (4) ──
+  Widget _buildStatCards() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
-      child: Row(
-        children: [
-          Expanded(
-            child: _statCard(
-              icon: Icons.hourglass_empty_rounded,
-              count: '$_pendingCount',
-              label: 'Pending',
-              color: AppColors.statusPending,
-              bgColor: const Color(0xFFFFF3E0),
-            ),
+      child: Row(children: [
+        Expanded(
+          child: _statCard(
+            icon: Icons.hourglass_empty_rounded,
+            count: '$_pendingCount',
+            label: 'Pending',
+            color: AppColors.statusPending,
+            bgColor: const Color(0xFFFFF3E0),
+            isActive: _selectedTab == 0,
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: _statCard(
-              icon: Icons.check_circle_outline_rounded,
-              count: '$_completedCount',
-              label: 'Completed',
-              color: AppColors.statusCompleted,
-              bgColor: const Color(0xFFE8F5E9),
-            ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _statCard(
+            icon: Icons.calendar_today_rounded,
+            count: '$_scheduledCount',
+            label: 'Scheduled',
+            color: const Color(0xFF5C6BC0),
+            bgColor: const Color(0xFFE8EAF6),
+            isActive: _selectedTab == 1,
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: _statCard(
-              icon: Icons.assignment_outlined,
-              count: '${_tasks.length}',
-              label: 'Total',
-              color: AppColors.primary,
-              bgColor: AppColors.primaryLight,
-            ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _statCard(
+            icon: Icons.location_on_rounded,
+            count: '$_geofenceCount',
+            label: 'GeoFence',
+            color: AppColors.primary,
+            bgColor: AppColors.primaryLight,
+            isActive: _selectedTab == 2,
           ),
-        ],
-      ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _statCard(
+            icon: Icons.check_circle_outline_rounded,
+            count: '$_completedCount',
+            label: 'Done',
+            color: AppColors.statusCompleted,
+            bgColor: const Color(0xFFE8F5E9),
+            isActive: false,
+          ),
+        ),
+      ]),
     );
   }
 
@@ -315,150 +483,132 @@ class _ObDashboardState extends State<ObDashboard> {
     required String label,
     required Color color,
     required Color bgColor,
+    required bool isActive,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
+        border: isActive ? Border.all(color: AppColors.primary, width: 1.5) : null,
         boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
+          BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, 2)),
         ],
       ),
-      child: Column(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: color, size: 18),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            count,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: color,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,
-              color: AppColors.textGrey,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
+      child: Column(children: [
+        Container(
+          width: 32, height: 32,
+          decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(9)),
+          child: Icon(icon, color: color, size: 16),
+        ),
+        const SizedBox(height: 6),
+        Text(count,
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: color)),
+        Text(label,
+            style: const TextStyle(fontSize: 10, color: AppColors.textGrey, fontWeight: FontWeight.w500)),
+      ]),
     );
   }
 
-  // ── Tasks Section ─────────────────────────────────────
-  Widget _buildTasksSection() {
+  // ── Filter Tabs (3) ──
+  Widget _buildTabs() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Pending Tasks',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textDark,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  color: AppColors.primaryLight,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  'Active: $_pendingCount',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          if (_pendingCount == 0)
-            _buildEmptyTasks()
-          else ...[
-            ..._recentTasks
-                .map((task) => _buildTaskCard(task))
-                .toList(),
-
-            // View All button — if more than 3 pending tasks
-            if (_pendingCount > 3)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              ObTasksScreen(user: widget.user),
-                        ),
-                      ).then((_) => _loadTasks());
-                    },
-                    icon: const Icon(Icons.list_alt_rounded,
-                        color: AppColors.primary, size: 18),
-                    label: Text(
-                      'View All $_pendingCount Pending Tasks',
-                      style: const TextStyle(
-                        color: AppColors.primary,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(
-                          color: AppColors.primary, width: 1.5),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ],
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          _tabChip(index: 0, icon: Icons.bolt_rounded, label: 'My Tasks', count: _pendingCount),
+          const SizedBox(width: 10),
+          _tabChip(index: 1, icon: Icons.access_time_rounded, label: 'Scheduled', count: _scheduledCount),
+          const SizedBox(width: 10),
+          _tabChip(index: 2, icon: Icons.location_on_rounded, label: 'GeoFence', count: _geofenceCount),
+        ]),
       ),
     );
   }
 
-  // ── Task Card ─────────────────────────────────────────
-  Widget _buildTaskCard(dynamic task) {
+  Widget _tabChip({
+    required int index,
+    required IconData icon,
+    required String label,
+    required int count,
+  }) {
+    final isSelected = _selectedTab == index;
+    return GestureDetector(
+      onTap: () => setState(() => _selectedTab = index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.primary : Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: isSelected ? AppColors.primary : AppColors.border),
+        ),
+        child: Row(children: [
+          Icon(icon, size: 14, color: isSelected ? Colors.white : AppColors.textGrey),
+          const SizedBox(width: 6),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w700,
+                  color: isSelected ? Colors.white : AppColors.textDark)),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: isSelected ? Colors.white.withOpacity(0.25) : AppColors.primaryLight,
+              shape: BoxShape.circle,
+            ),
+            child: Text('$count',
+                style: TextStyle(
+                    fontSize: 10, fontWeight: FontWeight.w800,
+                    color: isSelected ? Colors.white : AppColors.primary)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // ── Tab Content ──
+  Widget _buildTabContent() {
+    if (_selectedTab == 2) return _buildGeofenceTab();
+    return _buildMyTasksTab();
+  }
+
+  // ===== START: Show Active Tasks =====
+Widget _buildMyTasksTab() {
+  final activeTasks = _myTasks.where((t) {
+    final status = (t['status'] as String? ?? '').toLowerCase();
+
+    return status == 'pending' || status == 'in progress';
+  }).toList();
+
+  if (activeTasks.isEmpty) {
+    return _emptyState(
+      icon: Icons.assignment_turned_in_outlined,
+      title: 'No active tasks!',
+      subtitle: 'All caught up.',
+    );
+  }
+
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+    child: Column(
+      children: activeTasks
+          .map((task) => _buildNormalTaskCard(task))
+          .toList(),
+    ),
+  );
+}
+// ===== END: Show Active Tasks =====
+
+  Widget _buildNormalTaskCard(dynamic task) {
     final description = task['description'] as String? ?? 'N/A';
     final assignedBy  = task['assignedBy']  as String? ?? 'N/A';
     final location    = task['location']    as String? ?? 'N/A';
-    final status      = task['status']      as String? ?? 'Pending';
     final taskId      = task['taskId']      as int;
-    final taskTime    = task['taskTime']    as String? ?? '';
+    final status = (task['status'] as String? ?? 'Pending').toLowerCase();
+    final isInProgress = status == 'in progress';
+    final wasUpdated = isInProgress && _updatedIds.contains(taskId);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -466,257 +616,342 @@ class _ObDashboardState extends State<ObDashboard> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+          BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, 2)),
+        ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(description,
+                style: const TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+
+                    // ===== START: Updated By Teacher Badge =====
+if (wasUpdated)
+  GestureDetector(
+    onTap: () async {
+      await TaskSeenStore.markSeen(taskId, description);
+
+      if (mounted) {
+        setState(() => _updatedIds.remove(taskId));
+      }
+    },
+    child: Container(
+      margin: const EdgeInsets.only(top: 7),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 9,
+        vertical: 5,
+      ),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE3F2FD),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.edit_note_rounded,
+            size: 13,
+            color: Color(0xFF1565C0),
+          ),
+          SizedBox(width: 4),
+          Text(
+            'Updated by Teacher · tap to dismiss',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1565C0),
+            ),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Orange top bar — pending
-          Container(
-            height: 3,
-            decoration: const BoxDecoration(
-              color: AppColors.statusPending,
-              borderRadius: BorderRadius.only(
-                topLeft: Radius.circular(16),
-                topRight: Radius.circular(16),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Title + status badge
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        description,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textDark,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF3E0),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.hourglass_empty_rounded,
-                              size: 11, color: AppColors.statusPending),
-                          const SizedBox(width: 4),
-                          Text(
-                            status,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.statusPending,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
+    ),
+  ),
+// ===== END: Updated By Teacher Badge =====
+            const SizedBox(height: 8),
+            Row(children: [
+              const Icon(Icons.school_outlined, size: 13, color: AppColors.textGrey),
+              const SizedBox(width: 5),
+              Text('By $assignedBy',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textGrey)),
+            ]),
+            const SizedBox(height: 4),
+            Row(children: [
+              const Icon(Icons.location_on_outlined, size: 13, color: AppColors.textGrey),
+              const SizedBox(width: 5),
+              Text(location, style: const TextStyle(fontSize: 12, color: AppColors.textGrey)),
+            ]),
+            // ===== START: Task Reference Image =====
+if ((task['imagePath'] ?? '').toString().isNotEmpty) ...[
+  const SizedBox(height: 8),
 
-                // Assigned by
-                Row(
-                  children: [
-                    const Icon(Icons.school_outlined,
-                        size: 13, color: AppColors.textGrey),
-                    const SizedBox(width: 5),
-                    Text(
-                      'By $assignedBy',
-                      style: const TextStyle(
-                          fontSize: 12, color: AppColors.textGrey),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-
-                // Location
-                Row(
-                  children: [
-                    const Icon(Icons.location_on_outlined,
-                        size: 13, color: AppColors.textGrey),
-                    const SizedBox(width: 5),
-                    Text(
-                      location,
-                      style: const TextStyle(
-                          fontSize: 12, color: AppColors.textGrey),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-
-                // Task Time
-                Row(
-                  children: [
-                    const Icon(Icons.access_time_rounded,
-                        size: 13, color: AppColors.textGrey),
-                    const SizedBox(width: 5),
-                    Text(
-                      _formatTime(taskTime),
-                      style: const TextStyle(
-                          fontSize: 12, color: AppColors.textGrey),
-                    ),
-                  ],
-                ),
-
-                // Complete button
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
+  GestureDetector(
+    onTap: () {
+      final imageUrl =
+          '${AppStrings.baseUrl}${task['imagePath']}';
+      _showFullImage(imageUrl);
+    },
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Image.network(
+        '${AppStrings.baseUrl}${task['imagePath']}',
+        height: 120,
+        width: double.infinity,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) {
+          return const Icon(Icons.broken_image);
+        },
+      ),
+    ),
+  ),
+],
+// ===== END: Task Reference Image =====
+            const SizedBox(height: 12),
+            
+              Row(children: [
+              Expanded(
+                child: SizedBox(
                   height: 42,
-                  child: ElevatedButton.icon(
-                    onPressed: () => _completeTask(taskId),
-                    icon: const Icon(Icons.check_rounded,
-                        size: 16, color: Colors.white),
-                    label: const Text(
-                      'Mark as Complete',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _showTaskMap(task),
+                    icon: const Icon(Icons.map_outlined,
+                        size: 16, color: AppColors.primary),
+                    label: const Text('Show Map',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary)),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: AppColors.primary),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                      elevation: 0,
+                          borderRadius: BorderRadius.circular(11)),
                     ),
                   ),
                 ),
-              ],
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 42,
+                  child: ElevatedButton.icon(
+  onPressed: () {
+    if (isInProgress) {
+      _completeNormalTask(taskId);
+    } else {
+      _startNormalTask(taskId, description);
+    }
+  },
+  icon: Icon(
+    isInProgress
+        ? Icons.check_rounded
+        : Icons.play_arrow_rounded,
+    size: 18,
+    color: Colors.white,
+  ),
+  label: Text(
+    isInProgress ? 'Mark as Complete' : 'Start Task',
+    style: const TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w700,
+      color: Colors.white,
+    ),
+  ),
+  style: ElevatedButton.styleFrom(
+    backgroundColor: AppColors.primary,
+    foregroundColor: Colors.white,
+    disabledBackgroundColor: AppColors.primary,
+    elevation: 2,
+    padding: const EdgeInsets.symmetric(
+      horizontal: 14,
+      vertical: 10,
+    ),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(11),
+    ),
+  ),
+),
+                ),
+              ),
+            ],
             ),
-          ),
-        ],
-      ),
+
+
+            // SizedBox(
+            //   width: double.infinity,
+            //   height: 42,
+
+              // child: ElevatedButton.icon(
+              //   onPressed: () => _completeNormalTask(taskId),
+              //   icon: const Icon(Icons.check_rounded, size: 16, color: Colors.white),
+              //   label: const Text('Mark as Complete',
+              //       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white)),
+              //   style: ElevatedButton.styleFrom(
+              //     backgroundColor: AppColors.primary,
+              //     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+              //     elevation: 0,
+              //   ),
+              // ),
+    
+        
+          ],
+        ),
+        ),
     );
   }
 
-  Future<void> _completeTask(int taskId) async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16)),
-        title: const Text(
-          'Complete Task',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        content: const Text(
-            'Are you sure you want to mark this task as completed?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel',
-                style: TextStyle(color: AppColors.textGrey)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-            ),
-            child: const Text('Yes, Complete',
-                style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm != true) return;
-
-    try {
-      await OfficeBoyService.completeTask(taskId);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Row(
-            children: [
-              Icon(Icons.check_circle_outline,
-                  color: Colors.white, size: 18),
-              SizedBox(width: 10),
-              Text('Task marked as completed!',
-                  style: TextStyle(color: Colors.white)),
-            ],
-          ),
-          backgroundColor: AppColors.success,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12)),
-          margin: const EdgeInsets.all(16),
-        ),
-      );
-      _loadTasks();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            e.toString().replaceAll('Exception: ', ''),
-            style: const TextStyle(color: Colors.white),
-          ),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12)),
-          margin: const EdgeInsets.all(16),
-        ),
+  Widget _buildGeofenceTab() {
+    if (_geofenceTasks.isEmpty) {
+      return _emptyState(
+        icon: Icons.location_off_outlined,
+        title: 'No GeoFence tasks',
+        subtitle: 'Nothing armed right now.',
       );
     }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('GeoFence Tasks',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textDark)),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE8EAF6),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text('Total: ${_geofenceTasks.length}',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF5C6BC0), fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ..._geofenceTasks.map((task) => _buildGeofenceCard(task)),
+        ],
+      ),
+    );
   }
 
-  // ── Empty State ───────────────────────────────────────
-  Widget _buildEmptyTasks() {
-    return Center(
+  Widget _buildGeofenceCard(dynamic task) {
+    final id           = task['id'] as int;
+    final facultyName  = task['facultyName'] as String? ?? 'N/A';
+    final desc         = task['taskDescription'] as String? ?? '';
+    final triggerType  = task['triggerType'] as String? ?? 'IN';
+    final status       = task['status'] as String? ?? 'Pending';
+    final isTriggered  = status == 'Triggered';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border(
+          top: BorderSide(
+            color: isTriggered
+                ? (triggerType == 'IN' ? AppColors.statusCompleted : Colors.orange)
+                : AppColors.border,
+            width: 3,
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, 2)),
+        ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.only(top: 30),
+        padding: const EdgeInsets.all(16),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              Icons.assignment_turned_in_outlined,
-              size: 60,
-              color: AppColors.textGrey.withOpacity(0.4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isTriggered
+                        ? (triggerType == 'IN' ? AppColors.primaryLight : const Color(0xFFFFF3E0))
+                        : const Color(0xFFF5F5F5),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Container(
+                      width: 6, height: 6,
+                      decoration: BoxDecoration(
+                        color: isTriggered
+                            ? (triggerType == 'IN' ? AppColors.statusCompleted : Colors.orange)
+                            : AppColors.textGrey,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      isTriggered
+                          ? (triggerType == 'IN' ? 'IN ZONE ALERT' : 'OUT ZONE ALERT')
+                          : 'WAITING',
+                      style: TextStyle(
+                        fontSize: 10, fontWeight: FontWeight.w800,
+                        color: isTriggered
+                            ? (triggerType == 'IN' ? AppColors.statusCompleted : Colors.orange)
+                            : AppColors.textGrey,
+                      ),
+                    ),
+                  ]),
+                ),
+                Text(
+                  isTriggered ? 'Triggered' : 'Faculty Still Outside',
+                  style: const TextStyle(fontSize: 11, color: AppColors.textGrey, fontWeight: FontWeight.w600),
+                ),
+              ],
             ),
+            const SizedBox(height: 10),
+            Text(desc,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textDark)),
+            const SizedBox(height: 8),
+            Row(children: [
+              const Icon(Icons.school_outlined, size: 13, color: AppColors.textGrey),
+              const SizedBox(width: 5),
+              Text('By $facultyName',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textGrey)),
+            ]),
             const SizedBox(height: 12),
-            const Text(
-              'No pending tasks!',
-              style: TextStyle(
-                color: AppColors.textGrey,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'All tasks have been completed.',
-              style: TextStyle(
-                color: AppColors.textGrey,
-                fontSize: 12,
-              ),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: isTriggered
+                  ? ElevatedButton.icon(
+                      onPressed: () => _completeGeofenceTask(id),
+                      icon: const Icon(Icons.check_rounded, size: 16, color: Colors.white),
+                      label: const Text('Mark as Complete',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        elevation: 0,
+                      ),
+                    )
+                  : Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5F5F5),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Center(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.lock_outline, size: 14, color: AppColors.textGrey),
+                            SizedBox(width: 6),
+                            Text('Awaiting Trigger',
+                                style: TextStyle(fontSize: 12, color: AppColors.textGrey, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ),
             ),
           ],
         ),
@@ -724,7 +959,21 @@ class _ObDashboardState extends State<ObDashboard> {
     );
   }
 
-  // ── Error ─────────────────────────────────────────────
+  Widget _emptyState({required IconData icon, required String title, required String subtitle}) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 60),
+      child: Center(
+        child: Column(children: [
+          Icon(icon, size: 56, color: AppColors.textGrey.withOpacity(0.4)),
+          const SizedBox(height: 12),
+          Text(title, style: const TextStyle(color: AppColors.textDark, fontSize: 14, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(subtitle, style: const TextStyle(color: AppColors.textGrey, fontSize: 12)),
+        ]),
+      ),
+    );
+  }
+
   Widget _buildError() {
     return Center(
       child: Padding(
@@ -732,217 +981,19 @@ class _ObDashboardState extends State<ObDashboard> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.wifi_off_rounded,
-                size: 60, color: AppColors.textGrey),
+            const Icon(Icons.wifi_off_rounded, size: 60, color: AppColors.textGrey),
             const SizedBox(height: 16),
-            Text(
-              _error!,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                  color: AppColors.textGrey, fontSize: 14),
-            ),
+            Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.textGrey, fontSize: 14)),
             const SizedBox(height: 20),
             ElevatedButton.icon(
-              onPressed: _loadTasks,
-              icon: const Icon(Icons.refresh_rounded,
-                  color: Colors.white),
-              label: const Text('Retry',
-                  style: TextStyle(color: Colors.white)),
+              onPressed: _loadAll,
+              icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+              label: const Text('Retry', style: TextStyle(color: Colors.white)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── Bottom Navigation ─────────────────────────────────
-  Widget _buildBottomNav() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 12,
-            offset: const Offset(0, -3),
-          ),
-        ],
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _navItem(
-                icon: Icons.home_rounded,
-                label: 'Dashboard',
-                isActive: true,
-                onTap: () {},
-              ),
-              _navItem(
-                icon: Icons.assignment_outlined,
-                label: 'Tasks',
-                isActive: false,
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ObTasksScreen(user: widget.user),
-                    ),
-                  ).then((_) => _loadTasks());
-                },
-              ),
-              _navItem(
-                icon: Icons.person_outline,
-                label: 'Profile',
-                isActive: false,
-                onTap: _showProfileSheet,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _navItem({
-    required IconData icon,
-    required String label,
-    required bool isActive,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: isActive
-              ? AppColors.primary.withOpacity(0.1)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              color: isActive ? AppColors.primary : AppColors.textGrey,
-              size: 24,
-            ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight:
-                    isActive ? FontWeight.w700 : FontWeight.w500,
-                color:
-                    isActive ? AppColors.primary : AppColors.textGrey,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showProfileSheet() {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppColors.border,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                color: AppColors.primary,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Center(
-                child: Text(
-                  _initials(widget.user.name),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              widget.user.name,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textDark,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.primaryLight,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Text(
-                'Office Boy',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _logout();
-                },
-                icon: const Icon(Icons.logout_rounded,
-                    color: Colors.white, size: 18),
-                label: const Text('Logout',
-                    style: TextStyle(color: Colors.white)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.error,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
           ],
         ),
       ),

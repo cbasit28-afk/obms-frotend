@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../constants/app_colors.dart';
 import '../../services/supervisor_service.dart';
+import '../../constants/app_strings.dart';
 
 class ViewOfficeBoysScreen extends StatefulWidget {
   const ViewOfficeBoysScreen({super.key});
@@ -44,6 +45,39 @@ class _ViewOfficeBoysScreenState extends State<ViewOfficeBoysScreen> {
     if (parts.length == 1) return parts[0][0].toUpperCase();
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
+    // Naya helper method jo photo check karega
+  Widget _buildAvatar(Map<String, dynamic> ob, int index) {
+    final String? obImage = ob['imagePath'] as String?;
+    
+    return Container(
+      width: 48,
+      height: 48,
+      clipBehavior: Clip.antiAlias, // Image ko box ke andar rakhne ke liye
+      decoration: BoxDecoration(
+        color: _avatarColor(index),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: (obImage != null && obImage.isNotEmpty)
+          ? Image.network(
+              '${AppStrings.baseUrl}$obImage', // AppStrings import karna hoga
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Center(
+                child: Text(
+                  _initials(ob['name']),
+                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+            )
+          : Center(
+              child: Text(
+                _initials(ob['name']),
+                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+    );
+  }
+
+
 
   Color _avatarColor(int index) {
     final colors = [
@@ -199,25 +233,8 @@ class _ViewOfficeBoysScreenState extends State<ViewOfficeBoysScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Avatar
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: _avatarColor(index),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Center(
-              child: Text(
-                _initials(name),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
+                    // Avatar
+          _buildAvatar(ob, index),
           const SizedBox(width: 14),
           Expanded(
             child: Column(

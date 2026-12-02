@@ -4,6 +4,9 @@ import '../../services/auth_service.dart';
 import '../supervisor/supervisor_dashboard.dart';
 import '../faculty/faculty_dashboard.dart';
 import '../officeboy/ob_dashboard.dart';
+import 'dart:convert'; // List save karne ke liye
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../services/profile_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -20,6 +23,8 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   bool _obscurePassword = true;
   String? _errorMessage;
+  List<Map<String, String>> _savedUsers = []; // 👈 Naya variable
+
 
   // Role mapping
   final Map<String, int> _roleMap = {
@@ -27,6 +32,26 @@ class _LoginScreenState extends State<LoginScreen> {
     "Faculty": 2,
     "Office Boy": 1,
   };
+
+
+   @override
+  void initState() {
+    super.initState();
+    _loadSavedUsers();
+  }
+
+    Future<void> _loadSavedUsers() async {
+    final prefs = await SharedPreferences.getInstance();
+    final String? usersJson = prefs.getString('saved_users_list');
+    
+    if (usersJson != null) {
+      final List<dynamic> decoded = jsonDecode(usersJson);
+      setState(() {
+        _savedUsers = decoded.map((e) => Map<String, String>.from(e)).toList();
+      });
+    }
+  }
+
 
   @override
   void dispose() {
@@ -71,30 +96,46 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
+
+        await _saveUserToSuggestions(name, password, _selectedRole);
+
      // await AuthService.saveUser(user);
 
       if (!mounted) return;
 
+      // ✅ Login response mein photo nahi aati, isliye profile se imagePath
+      //    alag se fetch karke user mein daalte hain. Fail ho to login nahi rukta.
+      UserModel finalUser = user;
+      try {
+        final profile = await ProfileService.getProfile(user.id);
+        final String? img = profile['imagePath'] as String?;
+        if (img != null && img.isNotEmpty) {
+          finalUser = user.copyWith(imagePath: img);
+        }
+      } catch (_) {
+        // photo na mile to initials hi dikhenge
+      }
+      if (!mounted) return;
       // Navigate based on role
       if (user.role == 3) {
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (_) => SupervisorDashboard(user: user),
+              builder: (_) => SupervisorDashboard(user: finalUser),
           ),
         );
       } else if (user.role == 2) {
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (_) => FacultyDashboard(user: user),
+              builder: (_) => FacultyDashboard(user: finalUser),
           ),
         );
       } else if (user.role == 1) {
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (_) => ObDashboard(user: user),
+            builder: (_) => ObDashboard(user: finalUser),
           ),
         );
       }
@@ -120,7 +161,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   // Logo with rounded corners
-                  ClipRRect(
+                   ClipRRect(
                     borderRadius: BorderRadius.circular(20),
                     child: Image.asset(
                       'assets/images/BiitLogo.jpg',
@@ -174,30 +215,110 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     const SizedBox(height: 25),
 
-                    // Username Field
-                    TextField(
-                      controller: _nameController,
-                      decoration: InputDecoration(
-                        labelText: "Username",
-                        labelStyle: const TextStyle(color: Colors.grey),
-                        prefixIcon: const Icon(Icons.person, color: Colors.grey),
-                        filled: true,
-                        fillColor: Colors.grey.shade50,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFF2D5A3B), width: 1.5),
-                        ),
-                      ),
-                    ),
+                    // Username Field with Smart Suggestions
+                    Autocomplete<Map<String, String>>(
+                      optionsBuilder: (TextEditingValue textEditingValue) {
+                        if (textEditingValue.text.isEmpty) {
+                          return _savedUsers;
+                        }
+                        return _savedUsers.where((user) {
+                          return user['name']!
+                              .toLowerCase()
+                              .contains(textEditingValue.text.toLowerCase());
+                        });
+                      },
+                      displayStringForOption: (user) => user['name']!,
+                      onSelected: (Map<String, String> selectedUser) {
+                        setState(() {
+                          _nameController.text = selectedUser['name']!;
+                          _passwordController.text = selectedUser['password'] ?? '';
+                          
+                          final savedRole = selectedUser['role'];
+                          if (savedRole != null && _roleMap.containsKey(savedRole)) {
+                            _selectedRole = savedRole;
+                          }
+                        });
+                      },
+                      fieldViewBuilder: (
+                        BuildContext context,
+                        TextEditingController fieldController,
+                        FocusNode fieldFocusNode,
+                        VoidCallback onFieldSubmitted,
+                      ) {
+                        if (fieldController.text.isEmpty && _nameController.text.isNotEmpty) {
+                          fieldController.text = _nameController.text;
+                          fieldController.selection = TextSelection.fromPosition(
+                            TextPosition(offset: fieldController.text.length),
+                          );
+                        }
+                        
+                        fieldController.addListener(() {
+                          if (_nameController.text != fieldController.text) {
+                            _nameController.text = fieldController.text;
+                          }
+                        });
 
+                        return TextField(
+                          controller: fieldController,
+                          focusNode: fieldFocusNode,
+                          onSubmitted: (_) => onFieldSubmitted(),
+                          decoration: InputDecoration(
+                            labelText: "Username",
+                            labelStyle: const TextStyle(color: Colors.grey),
+                            prefixIcon: const Icon(Icons.person, color: Colors.grey),
+                            filled: true,
+                            fillColor: Colors.grey.shade50,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: Color(0xFF2D5A3B), width: 1.5),
+                            ),
+                          ),
+                        );
+                      },
+                      optionsViewBuilder: (context, onSelected, options) {
+                        return Align(
+                          alignment: Alignment.topLeft,
+                          child: Material(
+                            elevation: 4,
+                            borderRadius: BorderRadius.circular(12),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 200, maxWidth: 320),
+                              child: ListView.builder(
+                                padding: EdgeInsets.zero,
+                                shrinkWrap: true,
+                                itemCount: options.length,
+                                itemBuilder: (context, index) {
+                                  final user = options.elementAt(index);
+                                  return ListTile(
+                                    leading: CircleAvatar(
+                                      backgroundColor: const Color(0xFFE9F6ED),
+                                      child: Text(
+                                        (user['name'] ?? 'U').substring(0, 1).toUpperCase(),
+                                        style: const TextStyle(
+                                          color: Color(0xFF2D5A3B),
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                    title: Text(user['name'] ?? ''),
+                                    subtitle: Text(user['role'] ?? ''),
+                                    onTap: () => onSelected(user),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                     const SizedBox(height: 15),
 
                     // Password Field
@@ -399,5 +520,31 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       ),
     );
+  }
+
+
+    Future<void> _saveUserToSuggestions(String name, String password, String role) async {
+    final prefs = await SharedPreferences.getInstance();
+    
+    // Naya user object
+    final Map<String, String> newUser = {
+      'name': name,
+      'password': password,
+      'role': role,
+    };
+
+    // Purani list se agar yeh user pehle se hai toh usko hatao
+    _savedUsers.removeWhere((u) => u['name']?.toLowerCase() == name.toLowerCase());
+    
+    // Naya user list ke shuru mein add karo (latest first)
+    _savedUsers.insert(0, newUser);
+    
+    // Max 5 users save karo taake list bohot lambi na ho
+    if (_savedUsers.length > 5) {
+      _savedUsers = _savedUsers.sublist(0, 5);
+    }
+
+    // Save to SharedPreferences
+    await prefs.setString('saved_users_list', jsonEncode(_savedUsers));
   }
 }

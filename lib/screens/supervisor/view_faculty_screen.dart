@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../constants/app_colors.dart';
 import '../../services/supervisor_service.dart';
+import '../../constants/app_strings.dart';
 
 class ViewFacultyScreen extends StatefulWidget {
   const ViewFacultyScreen({super.key});
@@ -50,6 +51,38 @@ class _ViewFacultyScreenState extends State<ViewFacultyScreen> {
     if (filtered.isEmpty) return name[0].toUpperCase();
     if (filtered.length == 1) return filtered[0][0].toUpperCase();
     return (filtered[0][0] + filtered[1][0]).toUpperCase();
+  }
+
+  // Naya helper method jo photo check karega
+  Widget _buildAvatar(Map<String, dynamic> faculty, int index) {
+    final String? imagePath = faculty['imagePath'] as String?;
+    
+    return Container(
+      width: 48,
+      height: 48,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: _avatarColor(index),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: (imagePath != null && imagePath.isNotEmpty)
+          ? Image.network(
+              '${AppStrings.baseUrl}$imagePath',
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Center(
+                child: Text(
+                  _initials(faculty['name']),
+                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+            )
+          : Center(
+              child: Text(
+                _initials(faculty['name']),
+                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+    );
   }
 
   // Assign a consistent color per faculty card
@@ -195,25 +228,8 @@ class _ViewFacultyScreenState extends State<ViewFacultyScreen> {
       ),
       child: Row(
         children: [
-          // Avatar with initials
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: _avatarColor(index),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Center(
-              child: Text(
-                _initials(name),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
+             // Avatar
+          _buildAvatar(faculty, index),
           const SizedBox(width: 14),
           Expanded(
             child: Column(

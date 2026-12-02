@@ -1,4 +1,4 @@
-import 'dart:io';
+//import 'dart:io';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../constants/app_strings.dart';
@@ -7,10 +7,13 @@ class ApiService {
   static const String baseUrl = AppStrings.baseUrl;
 
   // Custom HTTP client that ignores SSL certificate errors (dev only)
+  // static http.Client getClient() {
+  //   final client = _DevHttpClient();
+  //   return client;
+  // }
   static http.Client getClient() {
-    final client = _DevHttpClient();
-    return client;
-  }
+  return http.Client();  // <-- SIMPLE CLIENT RETURN KARO
+}
 
   // GET request
   static Future<dynamic> get(String endpoint) async {
@@ -72,32 +75,3 @@ class ApiService {
 }
 
 // This class bypasses SSL certificate check — only for local dev/testing
-class _DevHttpClient extends http.BaseClient {
-  final HttpClient _inner = HttpClient()
-    ..badCertificateCallback = (cert, host, port) => true;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    final ioRequest = request as http.Request;
-    return _inner
-        .openUrl(ioRequest.method, ioRequest.url)
-        .then((ioReq) {
-          ioRequest.headers.forEach((key, value) {
-            ioReq.headers.set(key, value);
-          });
-          ioReq.add(ioRequest.bodyBytes);
-          return ioReq.close();
-        })
-        .then((ioResponse) {
-          final headers = <String, String>{};
-          ioResponse.headers.forEach((key, values) {
-            headers[key] = values.join(',');
-          });
-          return http.StreamedResponse(
-            ioResponse.asBroadcastStream(),
-            ioResponse.statusCode,
-            headers: headers,
-          );
-        });
-  }
-}
