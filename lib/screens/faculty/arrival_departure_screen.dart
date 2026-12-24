@@ -1,3 +1,10 @@
+// ═════════════════════════════════════════════════════════════════
+// YAHAN SE PURANA "SET LOCATION TASK" SCREEN KA CODE SHURU HOTA HAI
+// (Yeh purana Arrival/Departure + live region-check screen tha. Naye
+//  manual "Set Location" map screen ne isay replace kar diya hai, is
+//  liye pura screen comment kar diya gaya hai — delete nahi kiya.)
+// ═════════════════════════════════════════════════════════════════
+/*
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -800,3 +807,7 @@ class _ArrivalDepartureScreenState extends State<ArrivalDepartureScreen> {
     );
   }
 }
+*/
+// ═════════════════════════════════════════════════════════════════
+// YAHAN PAR PURANA "SET LOCATION TASK" SCREEN KA CODE KHATAM HOTA HAI
+// ═════════════════════════════════════════════════════════════════

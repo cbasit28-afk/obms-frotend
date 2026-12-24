@@ -82,6 +82,7 @@ class _SupervisorLeaveReviewScreenState
           targetFloorId: widget.targetFloorId,
           startDate: widget.requestedStartDate,
           endDate: widget.requestedEndDate,
+          excludeOfficeBoyId: widget.officeBoyAccountId,
         ),
       ]);
 
@@ -103,12 +104,45 @@ class _SupervisorLeaveReviewScreenState
 
   bool get _daysModified => _approvedDays != widget.requestedDays;
 
+  // Dates badalne par candidates dobara load karo taake jo office boy
+  // naye range mein leave par hai wo select na ho sake.
+  Future<void> _refreshCandidates() async {
+    final start = _customStartDate ?? widget.requestedStartDate;
+    final end = start.add(Duration(days: _approvedDays - 1));
+    try {
+      final candidates = await LeaveService.getReplacementCandidates(
+        targetFloorId: widget.targetFloorId,
+        startDate: start,
+        endDate: end,
+        excludeOfficeBoyId: widget.officeBoyAccountId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _candidates = candidates;
+        final selectedId = _selectedCandidate?['id'];
+        final stillAvailable =
+            candidates.any((c) => c['id'] == selectedId);
+        if (!stillAvailable) {
+          _selectedCandidate =
+              candidates.isNotEmpty ? candidates.first : null;
+        }
+      });
+    } catch (_) {
+      // Refresh fail ho to purani list hi rehne do; approve par
+      // backend dobara validate karta hai.
+    }
+  }
+
   void _incrementDays() {
     setState(() => _approvedDays++);
+    _refreshCandidates();
   }
 
   void _decrementDays() {
-    if (_approvedDays > 1) setState(() => _approvedDays--);
+    if (_approvedDays > 1) {
+      setState(() => _approvedDays--);
+      _refreshCandidates();
+    }
   }
 
   Future<void> _pickExactDates() async {
@@ -132,6 +166,7 @@ class _SupervisorLeaveReviewScreenState
         _customStartDate = range.start;
         _approvedDays = range.end.difference(range.start).inDays + 1;
       });
+      _refreshCandidates();
     }
   }
 

@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import '../../constants/app_colors.dart';
 import '../../models/user_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/officeboy_service.dart';
 import '../../services/geofence_tracking_service.dart';
+import '../../services/ob_presence_service.dart';
 import '../auth/login_screen.dart';
 import 'package:obms_app/widgets/need_time_off_banner.dart';
 import '../profile/profile_screen.dart';
 import '../../constants/app_strings.dart';
 import 'task_View_map_screen.dart';
+import 'ob_set_location_screen.dart';
 import '../../services/task_seen_store.dart';
 import 'dart:async';
 
@@ -35,6 +38,19 @@ Set<int> _updatedIds = {};
 Timer? _pollTimer;
 // ===== END: Task Update Tracking =====
 
+// ===== START: Building Presence (Live/Demo) =====
+// Backend se aayi hui current presence (inside/outside + destination).
+Map<String, dynamic>? _presence;
+
+// UI par selected mode: "Live" ya "Demo".
+String _presenceMode = 'Demo';
+
+// Live GPS polling timer (sirf app khula hone tak).
+Timer? _liveTimer;
+bool _isSendingLive = false;
+bool _modeSynced = false;
+// ===== END: Building Presence (Live/Demo) =====
+
 
  @override
 void initState() {
@@ -43,12 +59,12 @@ void initState() {
   _currentUser = widget.user;
   _loadAll();
 
-  // ===== START: 10 Second Polling =====
+  // ===== START: 5 Second Polling =====
   _pollTimer = Timer.periodic(
-    const Duration(seconds: 10),
+    const Duration(seconds: 5),
     (_) => _loadAll(silent: true),
   );
-  // ===== END: 10 Second Polling =====
+  // ===== END: 5 Second Polling =====
 }
 
  // ===== START: Load Tasks With Update Tracking =====
@@ -61,22 +77,37 @@ Future<void> _loadAll({bool silent = false}) async {
       });
     }
 
-    final results = await Future.wait([
+    final results = await Future.wait<dynamic>([
       OfficeBoyService.getMyTasks(widget.user.id),
       GeofenceTrackingService.getOBGeofenceTasks(widget.user.id),
+      ObPresenceService.getLocation(widget.user.id),
     ]);
 
-    final updated = await TaskSeenStore.findUpdated(results[0]);
+    final updated = await TaskSeenStore.findUpdated(results[0] as List<dynamic>);
 
     if (!mounted) return;
 
     setState(() {
-      _myTasks = results[0];
-      _geofenceTasks = results[1];
+      _myTasks = results[0] as List<dynamic>;
+      _geofenceTasks = results[1] as List<dynamic>;
+      _presence = results[2] as Map<String, dynamic>;
       _updatedIds = updated;
       _isLoading = false;
       _error = null;
     });
+
+    // Pehli load par server ki yaad rakhi hui mode sync karo.
+    // (Server restart par presence null hoti hai, tab Demo hi rehta hai.)
+    if (!_modeSynced) {
+      _modeSynced = true;
+      final serverMode = _presence?['mode'] as String?;
+      if (serverMode == 'Live') {
+        _presenceMode = 'Live';
+        _startLiveTracking(showErrors: false);
+      } else if (serverMode == 'Demo') {
+        _presenceMode = 'Demo';
+      }
+    }
   } catch (e) {
     if (!mounted) return;
 
@@ -89,6 +120,112 @@ Future<void> _loadAll({bool silent = false}) async {
   }
 }
 // ===== END: Load Tasks With Update Tracking =====
+
+// ===== START: Building Presence (Live/Demo) Helpers =====
+// Location permission (Live mode ke liye).
+Future<bool> _ensureLocationPermission() async {
+  final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+  if (!serviceEnabled) return false;
+
+  var permission = await Geolocator.checkPermission();
+  if (permission == LocationPermission.denied) {
+    permission = await Geolocator.requestPermission();
+  }
+  if (permission == LocationPermission.denied ||
+      permission == LocationPermission.deniedForever) {
+    return false;
+  }
+  return true;
+}
+
+// Live GPS polling: har 10 second current position backend ko.
+Future<void> _startLiveTracking({bool showErrors = true}) async {
+  _liveTimer?.cancel();
+
+  final hasPermission = await _ensureLocationPermission();
+  if (!hasPermission) {
+    if (mounted) setState(() => _presenceMode = 'Demo');
+    if (showErrors) {
+      _showSnack(
+        'Location permission needed for Live mode.',
+        isError: true,
+      );
+    }
+    return;
+  }
+
+  if (!mounted) return;
+  setState(() => _presenceMode = 'Live');
+
+  // Turant ek dafa bhejo, phir har 10 second.
+  await _sendLiveLocation();
+  _liveTimer = Timer.periodic(
+    const Duration(seconds: 10),
+    (_) => _sendLiveLocation(),
+  );
+}
+
+// Ek live GPS point backend ko report karta hai.
+Future<void> _sendLiveLocation() async {
+  if (_isSendingLive) return;
+  _isSendingLive = true;
+  try {
+    final position = await Geolocator.getCurrentPosition(
+      desiredAccuracy: LocationAccuracy.high,
+    );
+
+    final result = await ObPresenceService.reportLocation(
+      officeBoyAccountId: widget.user.id,
+      latitude: position.latitude,
+      longitude: position.longitude,
+      mode: 'Live',
+    );
+
+    if (!mounted) return;
+
+    // Card ko turant update karo (5s poll ka intezar na karo).
+    setState(() => _presence = result);
+
+    // Sirf Inside -> Outside transition par snackbar (duplicate nahi).
+    if (result['exitTriggered'] == true) {
+      final notified = (result['alertedFacultyCount'] as num?)?.toInt() ?? 0;
+      _showSnack(
+        notified > 0
+            ? 'You are outside — $notified faculty notified.'
+            : 'You are outside — no faculty found on your floor.',
+        isError: false,
+      );
+    }
+  } catch (_) {
+    // Silent: agli cycle phir try karegi.
+  } finally {
+    _isSendingLive = false;
+  }
+}
+
+Future<void> _stopLiveTracking() async {
+  _liveTimer?.cancel();
+  _liveTimer = null;
+}
+
+// Demo mode: map screen se manual location set karna.
+Future<void> _openDemoLocation() async {
+  await _stopLiveTracking();
+  if (!mounted) return;
+  setState(() => _presenceMode = 'Demo');
+
+  final changed = await Navigator.push<bool>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => ObSetLocationScreen(user: widget.user),
+    ),
+  );
+
+  if (changed == true && mounted) {
+    _loadAll(silent: true);
+  }
+}
+// ===== END: Building Presence (Live/Demo) Helpers =====
 
   
   Future<void> _logout() async {
@@ -115,6 +252,7 @@ Future<void> _loadAll({bool silent = false}) async {
       ),
     );
     if (confirm == true) {
+      await _stopLiveTracking();
       await AuthService.logout();
       if (!mounted) return;
       Navigator.pushAndRemoveUntil(
@@ -280,6 +418,7 @@ void _showFullImage(String url) {
 @override
 void dispose() {
   _pollTimer?.cancel();
+  _liveTimer?.cancel();
   super.dispose();
 }
 // ===== END: Stop Task Polling =====
@@ -302,6 +441,7 @@ void dispose() {
               SliverFillRemaining(child: _buildError())
             else ...[
               SliverToBoxAdapter(child: _buildStatCards()),
+              SliverToBoxAdapter(child: _buildPresenceCard()),
               // ✅ YEH NAYI LINE ADD KARO
   SliverToBoxAdapter(
     child: NeedTimeOffBanner(
@@ -474,6 +614,198 @@ void dispose() {
           ),
         ),
       ]),
+    );
+  }
+
+  // ── Building Presence (Live / Demo) ──
+  Widget _buildPresenceCard() {
+    final inside = _presence?['inside'] as bool?;
+    final destination = (_presence?['destinationName'] as String?)?.trim();
+    final isLive = _presenceMode == 'Live';
+
+    final statusColor = inside == null
+        ? AppColors.textGrey
+        : (inside ? AppColors.statusCompleted : AppColors.warning);
+    final statusText = inside == null
+        ? 'NOT SET'
+        : (inside ? 'INSIDE' : 'OUTSIDE');
+    final statusHint = inside == null
+        ? 'Set Demo location or turn on Live GPS'
+        : (inside
+            ? 'You are inside the university boundary'
+            : (destination == null || destination.isEmpty
+                ? 'You are outside the boundary'
+                : 'Going to: $destination'));
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.05),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: statusColor.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.apartment_rounded,
+                    color: statusColor,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Building Presence',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textDark,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        statusHint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textGrey,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: statusColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _modeChip(
+                    label: 'Live GPS',
+                    icon: Icons.gps_fixed_rounded,
+                    selected: isLive,
+                    onTap: () {
+                      if (!isLive) _startLiveTracking();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _modeChip(
+                    label: 'Demo Location',
+                    icon: Icons.science_rounded,
+                    selected: !isLive,
+                    onTap: () {
+                      if (isLive) _openDemoLocation();
+                    },
+                  ),
+                ),
+              ],
+            ),
+            if (!isLive) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 40,
+                child: OutlinedButton.icon(
+                  onPressed: _openDemoLocation,
+                  icon: const Icon(Icons.location_on_outlined, size: 17),
+                  label: const Text(
+                    'Set / Change Demo Location',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    side: const BorderSide(color: AppColors.primary),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _modeChip({
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 38,
+        decoration: BoxDecoration(
+          color: selected ? AppColors.primary : const Color(0xFFF2F5F3),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: selected ? Colors.white : AppColors.textGrey,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: selected ? Colors.white : AppColors.textDark,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

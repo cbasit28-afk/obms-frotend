@@ -20,16 +20,33 @@
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true">
 
-        <!-- GOOGLE MAPS API KEY -->
+        <!-- GOOGLE MAPS API KEY
+             NOTE: Yeh key Google Cloud Console mein "Maps SDK for Android"
+             ke liye ENABLED honi chahiye aur (agar key restricted hai to)
+             Android app restriction mein package + SHA-1 shamil ho:
+               package : com.example.obms_app
+               SHA-1   : 2B:6C:66:85:C9:1E:AF:78:39:3E:47:48:B2:6D:BA:C5:D8:9B:CB:8D
+             Warna app crash nahi karegi lekin map grey/blank rahega aur
+             logcat mein "Google Android Maps SDK: Authorization failure" aayega. -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"
-            android:value="AIzaSyCdmIHvKSHu-vKEeN0hcvjQrOtr8row6qE"/>
+            android:value="AIzaSyDr-WxqVHgNVb5lOl8ZNAibRNyBSQP2Sbc"/>
 
+        <!-- HOME BUTTON / RE-OPEN FIX
+             Pehle yahan `android:taskAffinity=""` tha. Khali (empty) affinity ka
+             matlab hai ke activity kisi task se associate nahi hoti, is liye
+             launcher se app dobara kholne par Android purana task foreground
+             karne ke bajaye HAR BAAR NAYA task/activity instance bana deta tha.
+             Do FlutterActivity instances ek hi process mein aane se app black/
+             blank screen par atak jati thi aur user ko "app open nahi hoti"
+             lagta tha (VS Code se dobara run karne par process restart ho kar
+             theek chal jati thi).
+             Ab attribute hata diya hai, is liye affinity default (package name)
+             hai aur launcher purana task hi resume karta hai. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"

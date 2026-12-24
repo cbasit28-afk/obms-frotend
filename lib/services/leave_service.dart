@@ -13,11 +13,15 @@ class LeaveService {
     required int targetFloorId,
     required DateTime startDate,
     required DateTime endDate,
+    int? excludeOfficeBoyId,
   }) async {
-    final query =
+    var query =
         'targetFloorId=$targetFloorId'
         '&startDate=${startDate.toIso8601String()}'
         '&endDate=${endDate.toIso8601String()}';
+    if (excludeOfficeBoyId != null) {
+      query += '&excludeOfficeBoyId=$excludeOfficeBoyId';
+    }
     final res = await ApiService.get('/api/leave/replacement-candidates?$query');
     return res as List<dynamic>;
   }

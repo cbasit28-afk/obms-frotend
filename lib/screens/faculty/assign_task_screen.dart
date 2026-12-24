@@ -10,6 +10,36 @@ import 'add_location_screen.dart';
 import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 
+
+/*
+AssignTaskScreen Code Explanation (Simple Language)
+Yeh screen 3 kaam karti hai — bas itna samajh lo:
+
+Now → Task abhi assign karo
+
+Later → Task baad ke liye schedule karo (date/time ke saath)
+
+Geofence → Task tab trigger ho jab office boy campus ke andar aaye ya bahar jaaye
+
+Poora Flow (Step by Step)
+text
+Screen khulti hai
+    ↓
+_loadData() → Office boys + Locations API se laata hai
+    ↓
+User 3 modes me se ek select karta hai (Now / Later / Geofence)
+    ↓
+Form fill karta hai (title, description, location, office boy, image)
+    ↓
+_submit() button dabata hai
+    ↓
+Mode 2 (Geofence) hai? → _submitGeofenceTask()
+Nahi? → _submitNormalTask()
+    ↓
+Success → Snackbar → Screen band
+*/
+
+
 class AssignTaskScreen extends StatefulWidget {
   final UserModel user;
   final dynamic preSelectedOfficeBoy;
@@ -1319,7 +1349,10 @@ _buildReferenceImagePicker(),
                   ),
                 ),
                 const SizedBox(width: 10),
-                Text(name,
+                Text(
+                    ob['isSubstitute'] == true
+                        ? '$name (Substitute)'
+                        : name,
                     style: const TextStyle(
                         fontSize: 14, color: AppColors.textDark)),
               ]),
@@ -1419,3 +1452,37 @@ _buildReferenceImagePicker(),
     );
   }
 }
+
+
+/*
+Har Function Ka Kaam (Simple Table)
+Function	Kaam
+initState()	Screen start hote hi _loadData() call karta hai
+_loadData()	API se office boys aur locations laata hai
+_openAddLocation()	Naya location add karne wali screen kholta hai
+_pickReferenceImage()	Gallery/Camera se photo leta hai
+_showImageSourceSheet()	Bottom sheet dikhata hai (Gallery ya Camera choose karo)
+_buildReferenceImagePicker()	Photo ka preview ya "add photo" button dikhata hai
+_submit()	Decide karta hai kaunsa submit function chalega
+_buildScheduledAt()	Date + Time ko ek DateTime me jodta hai
+_submitNormalTask()	Now/Later task API ko bhejta hai
+_submitGeofenceTask()	Geofence task API ko bhejta hai
+_showSnack()	Success/Error message dikhata hai
+_initials()	"Dr. Ali Khan" → "AK" bana deta hai (avatar ke liye)
+build()	Poori UI banata hai
+_buildHeader()	Upar wala green header
+_buildWhenCard()	3 mode cards (Now/Later/Geofence)
+_modeCard()	Ek mode card ka design
+_buildNormalContent()	Now/Later ke liye form fields
+_buildGeofenceContent()	Geofence ke liye form fields + map
+_buildActiveModeBadge()	"Active Mode" wala chhota badge
+_sectionCard()	White card ka reusable design
+_buildLabel()	Chhota bold label
+_buildTextInput()	Reusable text field
+_buildDatePicker()	Date choose karne wala box
+_buildTimePicker()	Time choose karne wala box (abhi comment me hai)
+_buildLocationDropdown()	Location dropdown + "Add New" button
+_buildOfficeBoyDropdown()	Office boy dropdown
+_buildButtons()	Cancel + Assign buttons
+_buildLoadError()	Error aaye to Retry screen
+*/
