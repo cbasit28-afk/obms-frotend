@@ -52,5 +52,12 @@ static Future<List<dynamic>> getPoorFeedback() async {
   return response as List<dynamic>;
 }
 
+// GET /api/Supervisor/officeboy-reviews
+// Ranked average rating + performance summary for every office boy
+static Future<List<dynamic>> getOfficeBoyReviews() async {
+  final response = await ApiService.get('/api/Supervisor/officeboy-reviews');
+  return response as List<dynamic>;
+}
+
 }
 

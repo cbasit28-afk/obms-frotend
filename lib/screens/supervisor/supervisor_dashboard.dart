@@ -8,6 +8,7 @@ import 'view_floors_screen.dart';
 import 'view_officeboys_screen.dart';
 import 'view_faculty_screen.dart';
 import 'view_feedback_screen.dart';
+import 'supervisor_review_screen.dart';
 import 'supervisor_pending_leaves_screen.dart';
 import '../../services/leave_service.dart';
 import '../profile/profile_screen.dart';
@@ -422,6 +423,17 @@ class _SupervisorDashboardState extends State<SupervisorDashboard> {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const ViewOfficeBoysScreen()),
+            ),
+          ),
+          _actionTile(
+            icon: Icons.star_outline_rounded,
+            label: 'Office Boy Reviews',
+            badge: null,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const SupervisorReviewScreen(),
+              ),
             ),
           ),
           _actionTile(

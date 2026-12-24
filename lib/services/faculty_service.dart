@@ -22,6 +22,9 @@ static Future<Map<String, dynamic>> createTask({
   required String taskMode,
   String? scheduledAt,
   String? imagePath,
+  // Sirf Quick Task Add screen true bhejti hai.
+  // Normal Assign Task isay false/empty rakhti hai.
+  bool enforceDestinationRadius = false,
 }) async {
   final uri = Uri.parse(
     '${AppStrings.baseUrl}/api/tasks/createTask',
@@ -41,6 +44,11 @@ static Future<Map<String, dynamic>> createTask({
   req.fields['Description'] = description;
 
   req.fields['TaskMode'] = taskMode;
+
+  // Quick Add ke liye backend ko batao ke 50m rule lagana hai.
+  if (enforceDestinationRadius) {
+    req.fields['EnforceDestinationRadius'] = 'true';
+  }
 
   if (scheduledAt != null && scheduledAt.isNotEmpty) {
     req.fields['ScheduledAt'] = scheduledAt;
@@ -119,6 +127,23 @@ static Future<Map<String, dynamic>> createTask({
   // GET /api/Tasks/TaskAllShow/{facultyId}
   static Future<Map<String, dynamic>> getFacultyTasks(int facultyId) async {
     final response = await ApiService.get('/api/Tasks/TaskAllShow/$facultyId');
+    return response as Map<String, dynamic>;
+  }
+
+  // PUT /api/Tasks/{id}/description
+  // Sirf Pending ya In Progress task edit ho sakta hai.
+  static Future<Map<String, dynamic>> updateTaskDescription({
+    required int taskId,
+    required int facultyAccountId,
+    required String description,
+  }) async {
+    final response = await ApiService.put(
+      '/api/Tasks/$taskId/description',
+      body: {
+        'facultyAccountId': facultyAccountId,
+        'description': description,
+      },
+    );
     return response as Map<String, dynamic>;
   }
 }

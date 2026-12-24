@@ -141,6 +141,8 @@ class _ViewTasksScreenState extends State<ViewTasksScreen> {
     switch (status.toLowerCase()) {
       case 'pending':
         return AppColors.statusPending;
+      case 'in progress':
+        return const Color(0xFF1565C0);
       case 'completed':
         return AppColors.statusCompleted;
       default:
@@ -152,6 +154,8 @@ class _ViewTasksScreenState extends State<ViewTasksScreen> {
     switch (status.toLowerCase()) {
       case 'pending':
         return const Color(0xFFFFF3E0);
+      case 'in progress':
+        return const Color(0xFFE3F2FD);
       case 'completed':
         return const Color(0xFFE8F5E9);
       default:
@@ -163,6 +167,8 @@ class _ViewTasksScreenState extends State<ViewTasksScreen> {
     switch (status.toLowerCase()) {
       case 'pending':
         return Icons.hourglass_empty_rounded;
+      case 'in progress':
+        return Icons.autorenew_rounded;
       case 'completed':
         return Icons.check_circle_rounded;
       default:
@@ -420,6 +426,45 @@ class _ViewTasksScreenState extends State<ViewTasksScreen> {
     );
   }
 
+  // ── Edit task description (sirf Pending / In Progress) ──
+  Future<void> _editTaskDescription(int taskId, String currentDescription) async {
+    final newDescription = await showDialog<String>(
+      context: context,
+      builder: (_) => _EditTaskDialog(description: currentDescription),
+    );
+
+    if (newDescription == null || newDescription == currentDescription) {
+      return;
+    }
+
+    try {
+      await FacultyService.updateTaskDescription(
+        taskId: taskId,
+        facultyAccountId: widget.user.id,
+        description: newDescription,
+      );
+      if (!mounted) return;
+      _showSnack('Task updated', isError: false);
+      await _loadTasks();
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(e.toString().replaceAll('Exception: ', ''), isError: true);
+    }
+  }
+
+  void _showSnack(String message, {required bool isError}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message,
+            style: const TextStyle(color: Colors.white)),
+        backgroundColor: isError ? AppColors.error : AppColors.success,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.all(16),
+      ),
+    );
+  }
+
   Widget _buildTaskCard(dynamic task) {
     // ── Updated field names (API response se match) ──
     final description = task['description'] as String? ?? '';
@@ -494,6 +539,25 @@ class _ViewTasksScreenState extends State<ViewTasksScreen> {
                         ],
                       ),
                     ),
+                    if (!isCompleted) ...[
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: () => _editTaskDescription(taskId, description),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryLight,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.edit_outlined,
+                            size: 16,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -942,5 +1006,89 @@ class _ViewTasksScreenState extends State<ViewTasksScreen> {
     if (filtered.isEmpty) return name[0].toUpperCase();
     if (filtered.length == 1) return filtered[0][0].toUpperCase();
     return (filtered[0][0] + filtered[1][0]).toUpperCase();
+  }
+}
+
+// Edit dialog apna TextEditingController khud manage karta hai.
+// Controller dialog ke apne dispose() mein band hota hai — pop transition
+// ke dauran TextField abhi attached hota hai, is liye caller se dispose
+// karne par "_dependents.isEmpty" assertion aata tha.
+class _EditTaskDialog extends StatefulWidget {
+  final String description;
+
+  const _EditTaskDialog({required this.description});
+
+  @override
+  State<_EditTaskDialog> createState() => _EditTaskDialogState();
+}
+
+class _EditTaskDialogState extends State<_EditTaskDialog> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.description);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Text(
+        'Edit Task',
+        style: TextStyle(fontWeight: FontWeight.w700),
+      ),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 255,
+        minLines: 2,
+        maxLines: 4,
+        decoration: InputDecoration(
+          hintText: 'Task description',
+          errorText: _errorText,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(
+            'Cancel',
+            style: TextStyle(color: AppColors.textGrey),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            final text = _controller.text.trim();
+            if (text.isEmpty) {
+              setState(() => _errorText = 'Description cannot be empty');
+              return;
+            }
+            Navigator.pop(context, text);
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          child: const Text(
+            'Save',
+            style: TextStyle(color: Colors.white),
+          ),
+        ),
+      ],
+    );
   }
 }

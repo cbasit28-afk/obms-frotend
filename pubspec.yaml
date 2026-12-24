@@ -16,6 +16,9 @@ dependencies:
 
   # --- Maps & Location (Naya Kaam) ---
   google_maps_flutter: ^2.18.1
+  # Android map rendering mode (hybrid composition) set karne ke liye direct deps.
+  google_maps_flutter_android: ^2.19.10
+  google_maps_flutter_platform_interface: ^2.16.1
   geolocator: ^11.0.0
   permission_handler: ^11.3.0
   geocoding: ^3.0.0  # 👈 YEH LINE ADD KARO

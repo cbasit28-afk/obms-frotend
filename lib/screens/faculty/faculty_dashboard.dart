@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import '../../constants/app_colors.dart';
 import '../../models/user_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/faculty_service.dart';
 import '../auth/login_screen.dart';
 import 'assign_task_screen.dart';
+import 'quick_task_add_screen.dart';
 import 'view_tasks_screen.dart';
-import '../../services/live_location_service.dart';
-// ✅ STEP 7: Import ArrivalDepartureScreen for Location Task feature
-import 'arrival_departure_screen.dart';
+// Purana live tracking service import — manual "Set Location" flow use hota hai.
+// (Live location tracking ka pura code comment kar diya gaya hai.)
+// import '../../services/live_location_service.dart';
+// Office Boy exit alerts (same-floor faculty notifications).
+import '../../services/ob_presence_service.dart';
+// Purani "Set Location Task" screen — naye manual flow ne replace kar diya hai.
+// import 'arrival_departure_screen.dart';
+import 'faculty_set_location_screen.dart';
 import '../profile/profile_screen.dart';
 import '../../constants/app_strings.dart';
 
@@ -24,63 +31,109 @@ class FacultyDashboard extends StatefulWidget {
 class _FacultyDashboardState extends State<FacultyDashboard> {
   List<dynamic> _officeBoys = [];
   bool _isLoading = true;
-  bool _isTrackingOn = false;
+
+  // Office Boy exit alerts (sirf isi floor ke Office Boys ke).
+  List<dynamic> _exitAlerts = [];
+  // Jin cycles par faculty ne "Add Task" kar diya ya dismiss kar diya -
+  // dobara wahi alert nahi dikhta. Naye exit cycle par naya alert aata hai.
+  final Set<String> _dismissedCycles = {};
+  // YAHAN SE LIVE LOCATION TRACKING KA PURANA FRONTEND CODE SHURU HOTA HAI
+  // bool _isTrackingOn = false; // Live tracking ON hone par header mein green dot dikhata tha.
+  // YAHAN PAR LIVE LOCATION TRACKING KA PURANA FRONTEND CODE KHATAM HOTA HAI
   late UserModel _currentUser; // photo update ke liye
   String? _error;
+  Timer? _refreshTimer;
 @override
 void initState() {
   super.initState();
   _currentUser = widget.user;
   _loadOfficeBoys();
-  _startLiveTracking();
+  // _startLiveTracking(); // Purana live GPS tracking automatically start karta tha.
+
+  // Doosre teachers ke task start/complete hone par card auto-update ho.
+  _refreshTimer = Timer.periodic(
+    const Duration(seconds: 10),
+    (_) => _loadOfficeBoys(silent: true),
+  );
 }
 
-Future<void> _startLiveTracking() async {
-  LiveLocationService.onTaskTriggered = (tasks) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '${tasks.length} geofence task(s) triggered!',
-          style: const TextStyle(color: Colors.white),
-        ),
-        backgroundColor: AppColors.success,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12)),
-        margin: const EdgeInsets.all(16),
-      ),
-    );
-  };
+// ─────────────────────────────────────────────────────────────
+// YAHAN SE LIVE LOCATION TRACKING KA PURANA FRONTEND CODE SHURU HOTA HAI
+// (Automatic GPS + timer based tracking. Manual "Set Location" flow
+//  use hota hai, is liye yeh code comment kar diya gaya hai.)
+// ─────────────────────────────────────────────────────────────
+/*
+Future<void> _startLiveTracking() async { // Purana live tracking start method.
+  LiveLocationService.onTaskTriggered = (tasks) { // Trigger hone par callback set karta tha.
+    if (!mounted) return; // Screen dispose ho chuki ho to kuch na kare.
+    ScaffoldMessenger.of(context).showSnackBar( // Trigger notification snackbar dikhata tha.
+      SnackBar( // Snackbar widget banata tha.
+        content: Text( // Snackbar ka text.
+          '${tasks.length} geofence task(s) triggered!', // Kitne tasks trigger hue.
+          style: const TextStyle(color: Colors.white), // White text style.
+        ), // Text widget band.
+        backgroundColor: AppColors.success, // Green success background.
+        behavior: SnackBarBehavior.floating, // Floating snackbar style.
+        shape: RoundedRectangleBorder( // Rounded corners.
+            borderRadius: BorderRadius.circular(12)), // 12px radius.
+        margin: const EdgeInsets.all(16), // Screen edges se margin.
+      ), // SnackBar band.
+    ); // showSnackBar band.
+  }; // Callback band.
 
-  try {
-    await LiveLocationService.startTracking(
-      facultyAccountId: widget.user.id,
-    );
-    if (mounted) setState(() => _isTrackingOn = true);
-  } catch (e) {
+  try { // Permission/tracking errors ko handle karta tha.
+    await LiveLocationService.startTracking( // Periodic GPS tracking start karta tha.
+      facultyAccountId: widget.user.id, // Current teacher ki id pass karta tha.
+    ); // startTracking band.
+    if (mounted) setState(() => _isTrackingOn = true); // Header status ON karta tha.
+  } catch (e) { // Permission na mile to error ignore karta tha.
     // Permission na mile to silently ignore, user manually bhi
     // location on kar sakta hai settings se
-  }
-}
+  } // try-catch band.
+} // _startLiveTracking band.
+*/
+// ─────────────────────────────────────────────────────────────
+// YAHAN PAR LIVE LOCATION TRACKING KA PURANA FRONTEND CODE KHATAM HOTA HAI
+// ─────────────────────────────────────────────────────────────
 
 @override
 void dispose() {
-  LiveLocationService.stopTracking();
+  _refreshTimer?.cancel();
+  // LiveLocationService.stopTracking(); // Purana live GPS timer band karta tha.
   super.dispose();
 }
-  Future<void> _loadOfficeBoys() async {
+  // Exit alerts fail ho jayein to dashboard list phir bhi chale.
+  Future<List<dynamic>> _fetchExitAlerts() async {
     try {
+      return await ObPresenceService.getExitAlerts(widget.user.id);
+    } catch (_) {
+      return <dynamic>[];
+    }
+  }
+
+  Future<void> _loadOfficeBoys({bool silent = false}) async {
+    try {
+      if (!silent && mounted) {
+        setState(() {
+          _isLoading = true;
+          _error = null;
+        });
+      }
+      final results = await Future.wait([
+        FacultyService.getOfficeBoysByFaculty(widget.user.id),
+        _fetchExitAlerts(),
+      ]);
+      if (!mounted) return;
       setState(() {
-        _isLoading = true;
+        _officeBoys = results[0];
+        _exitAlerts = results[1];
+        _isLoading = false;
         _error = null;
       });
-      final data = await FacultyService.getOfficeBoysByFaculty(widget.user.id);
-      setState(() {
-        _officeBoys = data;
-        _isLoading = false;
-      });
     } catch (e) {
+      if (!mounted) return;
+      // Silent refresh fail ho to purana data hi dikhao (UI na toote).
+      if (silent) return;
       setState(() {
         _error = e.toString().replaceAll('Exception: ', '');
         _isLoading = false;
@@ -171,6 +224,9 @@ void dispose() {
             // ✅ STEP 7: Location Task Button - Added between header and office boys list
             SliverToBoxAdapter(child: _buildLocationTaskButton()),
 
+            // Office Boy exit alerts (same-floor faculty only).
+            SliverToBoxAdapter(child: _buildExitAlerts()),
+
             // 2. Content: loading / error / list
             if (_isLoading)
               const SliverFillRemaining(
@@ -194,7 +250,7 @@ void dispose() {
     );
   }
 
-  // ✅ STEP 7: Location Task Button widget - Navigate to ArrivalDepartureScreen
+  // Manual "Set Location" card — teacher ko map screen par le jata hai.
   Widget _buildLocationTaskButton() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
@@ -203,7 +259,7 @@ void dispose() {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (_) => ArrivalDepartureScreen(
+              builder: (_) => FacultySetLocationScreen(
                 user: widget.user,
               ),
             ),
@@ -241,7 +297,7 @@ void dispose() {
                       CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Set Location Task',
+                      'Set Location',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 15,
@@ -250,7 +306,7 @@ void dispose() {
                     ),
                     SizedBox(height: 3),
                     Text(
-                      'Set Arrival / Departure task for office boys',
+                      'Pick your location on the map to trigger geofence tasks',
                       style: TextStyle(
                         color: Colors.white70,
                         fontSize: 12,
@@ -266,6 +322,165 @@ void dispose() {
         ),
       ),
     );
+  }
+
+  // ── Office Boy exit alerts (same-floor isolation) ──
+  Widget _buildExitAlerts() {
+    final visible = _exitAlerts
+        .where((a) => !_dismissedCycles.contains(a['cycleId']))
+        .toList();
+
+    if (visible.isEmpty) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+      child: Column(
+        children: visible
+            .map((alert) => _buildExitAlertCard(alert))
+            .toList(),
+      ),
+    );
+  }
+
+  Widget _buildExitAlertCard(dynamic alert) {
+    final obName = (alert['officeBoyName'] as String?) ?? 'Office Boy';
+    final destination =
+        (alert['destinationName'] as String?) ?? 'Outside campus';
+    final floors = alert['floors'];
+    final floorText = floors is List ? floors.join(', ') : '';
+    final isDemo = (alert['mode'] as String?) == 'Demo';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFFFFB74D),
+            Color(0xFFF57C00),
+          ],
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.warning.withOpacity(0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.campaign_rounded,
+                color: Colors.white,
+                size: 26,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '$obName is going to $destination. Want to add a task?',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+              GestureDetector(
+                onTap: () {
+                  final cycleId = alert['cycleId'] as String?;
+                  if (cycleId != null) {
+                    setState(() => _dismissedCycles.add(cycleId));
+                  }
+                },
+                child: const Padding(
+                  padding: EdgeInsets.only(left: 6),
+                  child: Icon(
+                    Icons.close_rounded,
+                    color: Colors.white70,
+                    size: 18,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (floorText.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 36, top: 4),
+              child: Text(
+                'Your floor: $floorText${isDemo ? '  •  Demo' : ''}',
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: SizedBox(
+              height: 38,
+              child: ElevatedButton.icon(
+                onPressed: () => _openQuickAdd(alert),
+                icon: const Icon(
+                  Icons.add_task_rounded,
+                  size: 17,
+                  color: AppColors.warning,
+                ),
+                label: const Text(
+                  'Add Task',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.warning,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Alert par "Add Task" - quick add screen kholta hai.
+  Future<void> _openQuickAdd(dynamic alert) async {
+    final added = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => QuickTaskAddScreen(
+          user: widget.user,
+          alert: alert,
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+
+    if (added == true) {
+      // Isi cycle ka alert dobara na dikhe.
+      final cycleId = alert['cycleId'] as String?;
+      if (cycleId != null) _dismissedCycles.add(cycleId);
+      setState(() {});
+      _loadOfficeBoys(silent: true);
+    }
   }
 
   Widget _buildBottomNav() {
@@ -450,28 +665,36 @@ void dispose() {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                if (_isTrackingOn) ...[
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Container(
-                        width: 6, height: 6,
-                        decoration: const BoxDecoration(
-                          color: Colors.greenAccent,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      const Text(
-                        'Live tracking active',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                // ─────────────────────────────────────────────────────
+                // YAHAN SE LIVE LOCATION TRACKING KA PURANA FRONTEND CODE SHURU
+                // ─────────────────────────────────────────────────────
+                /*
+                if (_isTrackingOn) ...[ // Jab live tracking ON ho tab status dikhata tha.
+                  const SizedBox(height: 4), // Naam aur status ke beech gap.
+                  Row( // Green dot + text wali row.
+                    children: [ // Row ke children.
+                      Container( // Chhota green indicator dot.
+                        width: 6, height: 6, // Dot ka size.
+                        decoration: const BoxDecoration( // Dot ki styling.
+                          color: Colors.greenAccent, // Green color = tracking active.
+                          shape: BoxShape.circle, // Gol dot.
+                        ), // BoxDecoration band.
+                      ), // Container band.
+                      const SizedBox(width: 5), // Dot aur text ke beech gap.
+                      const Text( // "Live tracking active" label.
+                        'Live tracking active', // Status text.
+                        style: TextStyle( // Text styling.
+                          color: Colors.white70, // Halka white color.
+                          fontSize: 10, // Chhota font.
+                        ), // TextStyle band.
+                      ), // Text band.
+                    ], // Row children band.
+                  ), // Row band.
+                ], // if-spread band.
+                */
+                // ─────────────────────────────────────────────────────
+                // YAHAN PAR LIVE LOCATION TRACKING KA PURANA FRONTEND CODE KHATAM
+                // ─────────────────────────────────────────────────────
               ],
             ),
           ),
@@ -552,6 +775,11 @@ void dispose() {
     final String? obImage = ob['imagePath'] as String?; // backend se aani chahiye
     final floor = ob['floor'] as String? ?? 'Ground Floor';
     final assignedOffices = ob['assignedOffices'] as List<dynamic>? ?? [];
+    final isBusy = ob['isBusy'] == true ||
+        (ob['status'] as String? ?? '').toLowerCase() == 'in progress';
+    final currentLocation = (ob['currentLocation'] as String?)?.trim();
+    final activeTaskCount = (ob['activeTaskCount'] as num?)?.toInt() ?? 0;
+    final isSubstitute = ob['isSubstitute'] == true;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -650,7 +878,9 @@ void dispose() {
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: AppColors.primaryLight,
+                              color: isBusy
+                                  ? const Color(0xFFFFF3E0)
+                                  : AppColors.primaryLight,
                               borderRadius: BorderRadius.circular(20),
                             ),
                             child: Row(
@@ -659,17 +889,21 @@ void dispose() {
                                 Container(
                                   width: 6,
                                   height: 6,
-                                  decoration: const BoxDecoration(
-                                    color: AppColors.primary,
+                                  decoration: BoxDecoration(
+                                    color: isBusy
+                                        ? AppColors.statusPending
+                                        : AppColors.primary,
                                     shape: BoxShape.circle,
                                   ),
                                 ),
                                 const SizedBox(width: 4),
-                                const Text(
-                                  'Available',
+                                Text(
+                                  isBusy ? 'In Progress' : 'Available',
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: AppColors.primary,
+                                    color: isBusy
+                                        ? AppColors.statusPending
+                                        : AppColors.primary,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -677,16 +911,71 @@ void dispose() {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            floor,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textGrey,
-                              fontWeight: FontWeight.w500,
+                          if (isSubstitute) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE8F0FE),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: const Text(
+                                'Substitute',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: Color(0xFF1565C0),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: Text(
+                              floor,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textGrey,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
                       ),
+
+                      // Active location — sirf jab office boy kisi task par busy ho
+                      if (isBusy &&
+                          currentLocation != null &&
+                          currentLocation.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.location_on_outlined,
+                              size: 13,
+                              color: AppColors.statusPending,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                activeTaskCount > 1
+                                    ? 'At: $currentLocation  +${activeTaskCount - 1} more'
+                                    : 'At: $currentLocation',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textDark,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
